@@ -42,9 +42,17 @@ class Fact:
     quote: str
 
 
+# The recorder's channel labels. They are not words anyone said, and they land mid-sentence
+# whenever the other side says "mhm" (measured 2026-11-18: most near matches were these).
+_LABEL = re.compile(r"\*\*(?:Me|Them):\*\*")
+# Where the model stitched a quote across words it left out.
+_ELISION = re.compile(r"\.{3,}|…")
+
+
 def normalize(text: str) -> list[str]:
-    """The words of `text` as the check compares them: case and punctuation gone."""
-    return re.sub(r"[\W_]+", " ", text.casefold()).split()
+    """The words of `text` as the check compares them: case, punctuation and speaker labels
+    gone."""
+    return re.sub(r"[\W_]+", " ", _LABEL.sub(" ", text).casefold()).split()
 
 
 @lru_cache(maxsize=16)
@@ -114,11 +122,16 @@ def status(quote: str, sources: list[str]) -> str:
     if words == (SCREENSHOT,):
         return "screenshot" if any("![" in s for s in sources if s) else "unconfirmed"
     texts = [_words(s) for s in sources if s]
-    if any(_run(words, t) for t in texts):
-        return "confirmed"
-    if len(words) >= NEAR_MIN_WORDS and any(_near(words, t) for t in texts):
-        return "near"
-    return "unconfirmed"
+    # A quote with an elision is as good as its weakest piece: every piece must be found.
+    state = "confirmed"
+    for piece in (tuple(normalize(p)) for p in _ELISION.split(quote)):
+        if not piece or any(_run(piece, t) for t in texts):
+            continue
+        if len(piece) >= NEAR_MIN_WORDS and any(_near(piece, t) for t in texts):
+            state = "near"
+        else:
+            return "unconfirmed"
+    return state
 
 
 def _flat(text: str) -> str:

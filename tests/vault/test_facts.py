@@ -159,3 +159,27 @@ def test_a_fact_that_starts_like_a_list_marker_stays_one_list_item():
     assert facts.line("- dash", "", "") == "dash" and facts.line("# 5 things", "", "") == "5 things"
     [f] = facts.parse("### Outline\n- " + facts.line("1. Intro", "said it", "confirmed"))
     assert f.quote == "said it"
+
+
+# --- measured on real recordings, 2026-11-18 --------------------------------------------------
+
+LABELLED = ("**Me:** we did reduce\n\n**Them:** mhm\n\n**Me:** it from about 700 employees "
+            "to roughly 200\n\n**Them:** how many dashboards do you oversee")
+
+
+def test_speaker_labels_are_not_words_of_the_transcript():
+    """The channel labels land mid-sentence when the other side says "mhm"; counted as words
+    they broke every quote that ran across one."""
+    assert facts.status("we did reduce it from about 700 employees to roughly 200", [LABELLED]) == "near"
+    assert facts.status("it from about 700 employees to roughly 200 how many dashboards", [LABELLED]) == "confirmed"
+    assert facts.status("**Me:** it from about 700 employees", [LABELLED]) == "confirmed"
+    assert facts.status("me it from", [LABELLED]) == "unconfirmed"
+
+
+def test_a_quote_with_an_elision_is_checked_piece_by_piece():
+    """The model stitches a quote with "..." where the speaker went on; each piece was said."""
+    assert facts.status("this is Dana Reyes... The base is one fifty", [T]) == "confirmed"
+    assert facts.status("this is Dana Reyes … one seventy", [T]) == "confirmed"
+    assert facts.status("hi this is dana reyes i'm a recruiter... one fifty", [T]) == "near"
+    assert facts.status("this is Dana Reyes... the bonus is forty", [T]) == "unconfirmed"
+    assert facts.status("...", [T]) == "unconfirmed"

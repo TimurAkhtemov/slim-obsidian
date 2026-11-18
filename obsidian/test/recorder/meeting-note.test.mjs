@@ -133,7 +133,7 @@ test("the found words are marked in the transcript, within one paragraph", () =>
   assert.equal(markQuote(TRANSCRIPT, "this is dana reyes"),
                "**Them:** Hi, <mark class=\"slim-quote-hit\">this is Dana Reyes</mark>, I'm the recruiter.\n\n**Me:** Nice to meet you.");
   // A quote that runs across speakers is marked up to the paragraph break, so the mark closes.
-  const across = markQuote(TRANSCRIPT, "the recruiter me nice to meet");
+  const across = markQuote(TRANSCRIPT, "the recruiter nice to meet");
   assert.match(across, /<mark class="slim-quote-hit">the recruiter\.<\/mark>\n\n\*\*Me:\*\*/);
   assert.equal(markQuote(TRANSCRIPT, "never said"), TRANSCRIPT);
 });
@@ -176,4 +176,13 @@ test("provenance properties are hidden from the Properties view; tags stay", () 
     assert.ok(rule[1].includes(`.metadata-property[data-property-key="${key}"]`), key);
   }
   assert.ok(!rule[1].includes('"tags"') && !rule[1].includes('"people"'));
+});
+
+test("a quote is found across a speaker label and by the first piece of an elision", () => {
+  const said = "**Me:** we did reduce\n\n**Them:** it from about 700\n\n**Me:** employees";
+  const hit = findQuote(said, "reduce it from about 700 employees");
+  assert.equal(said.slice(hit.start, hit.end), "reduce\n\n**Them:** it from about 700\n\n**Me:** employees");
+  assert.equal(findQuote(said, "me we did reduce"), null);
+  const piece = findQuote(TRANSCRIPT, "this is Dana Reyes... nice to meet you");
+  assert.equal(TRANSCRIPT.slice(piece.start, piece.end), "this is Dana Reyes");
 });

@@ -3992,13 +3992,15 @@ ${fence}
       return { markdown: lines.join("\n"), quotes };
     }
     function quoteWords(text) {
+      const said = String(text || "").replace(/\*\*(?:Me|Them):\*\*/g, (label) => " ".repeat(label.length));
       return Array.from(
-        String(text || "").matchAll(/[\p{L}\p{N}\p{M}]+/gu),
+        said.matchAll(/[\p{L}\p{N}\p{M}]+/gu),
         (m) => ({ word: m[0].toLowerCase(), start: m.index, end: m.index + m[0].length })
       );
     }
     function findQuote(transcript, quote) {
-      const wanted = quoteWords(quote).map((w) => w.word);
+      const first = String(quote || "").split(/\.{3,}|…/).find((piece) => quoteWords(piece).length) || "";
+      const wanted = quoteWords(first).map((w) => w.word);
       const words = quoteWords(transcript);
       if (!wanted.length) return null;
       for (let i = 0; i + wanted.length <= words.length; i += 1) {
