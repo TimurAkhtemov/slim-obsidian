@@ -19,7 +19,7 @@ from ..config import OWNER
 from ..vault import facts as lines
 
 # Tracks the SHAPE as well as the wording; it is written into the note's fence.
-PROMPT_VERSION = "facts-v1"
+PROMPT_VERSION = "facts-v1"   # the wording was tuned on 2026-11-18 before any note carried it
 
 # EVERY string is bounded, and every array. Greedy decoding into a JSON grammar loops forever
 # on an unbounded string (measured on the summary call: 19,203 characters of one repeated
@@ -98,9 +98,12 @@ THE FIELDS:
 - numbers: amounts, dates, deadlines, figures. `what` it is, and its `value` as stated.
 - asked: questions that were put to {OWNER}, as they were asked. In an interview these are the
   interviewer's questions.
-- commitments: who owes what. `task` is the thing to do. `owner` is `me` or `them` only when
-  the transcript marks **Me:**/**Them:**; otherwise a name that was said, or omit it. Never
-  guess an owner.
+- commitments: who owes what, between the people in this conversation. `task` is the thing to
+  do. `owner` is who said they would do it: `me` or `them` when the transcript marks
+  **Me:**/**Them:**; otherwise their name or their role as it was said ("Dana", "the
+  recruiter"). Omit `owner` only when the transcript does not show who it is; never guess one.
+  What a presenter in a talk, lecture or video says they themselves are doing or planning is
+  NOT a commitment or a decision: nobody in it owes {OWNER} anything.
 - decisions: things that were genuinely settled.
 - open_questions: things explicitly left unresolved.
 - outline: only for a lecture or talk: the sections it moved through, in order. `topic` is a
