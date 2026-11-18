@@ -20,6 +20,7 @@ uv run slim ingest                      # index the vault, embedding included
 uv run slim status                      # counts, including `unembedded`
 uv run slim trace -n 5                  # what the last silent failures did
 uv run slim mask --all                  # mask filed recordings; --dry-run counts, --force redoes, --compact
+uv run slim facts --backfill --dry-run  # recordings filed before facts; without --dry-run a model job, --limit N
 uv run python -m scripts.pii_eval text|calls|public --out <dir>   # masking eval, synthetic only
 cp obsidian/{main.js,manifest.json,styles.css} \
    "$SLIM_VAULT/.obsidian/plugins/slim-recorder/"   # a COPY; reload the plugin after
@@ -34,7 +35,7 @@ audio  ->  transcript  ->  LABEL  ->  FILE  ->  INDEX  ->  TALK
 
 1. **Capture** — the Obsidian plugin (`obsidian/src/`, bundled into the committed `main.js`).
    The plugin owns the UI and writes files through the Vault API; every judgement (transcribe,
-   summarize, suggest a path) is the Python server's, where the tests are.
+   extract facts, suggest a path) is the Python server's, where the tests are.
    - The meeting is a `slim-meeting` fenced block in a standard `MarkdownView`: a custom view
      was built and rejected.
    - The file is stereo on purpose: mic left, system audio right, so `capture/speakers.py`
@@ -46,8 +47,14 @@ audio  ->  transcript  ->  LABEL  ->  FILE  ->  INDEX  ->  TALK
    - **A failed or silent transcript is refused, not filed** (empty transcripts lost three
      recordings). The audio stays staged and the card offers Try again.
    - `recorder/note.py` is the sole writer of a recording's frontmatter and managed sections.
+   - **The derived section is facts, not a summary** (`capture/facts.py`): the owner chats with
+     a recording and never read its summary. Each fact is one list line carrying the transcript
+     words it rests on (`<!--q … -->`), and code looks for them (`vault/facts.py`) in the
+     transcript and the owner's typed notes. One not found is kept and marked
+     `*(unconfirmed)*`; a free `Other` section of at most five lines is never checked. A note
+     filed with `## Summary` is still read; `slim facts --backfill` converts it by splice.
    - **Recordings are masked before any model reads them** (`capture/pii.py`; the owner's
-     request, not a privacy gate), so summary, title, card, note and index see only placeholders
+     request, not a privacy gate), so facts, title, card, note and index see only placeholders
      like `[SSN]`. Secrets (ssn, card, account, password) are also muted in the audio, after the
      last cancel point. The raw words live only in `_incoming`'s segment caches until filing
      deletes them; the owner's typed notes are never masked. Classes are `pii.mask` in
@@ -89,7 +96,11 @@ The copilot is a vault assistant shaped like the Pi coding agent, on the same mo
 - **A claimed edit is checked by code** (`run.claims_edit`): the model sometimes says "I've
   replaced…" with nothing changed, and a prompt rule alone did not stop it.
 - Lookups see only what the index sees, plus the open note and `@` pins, so `Profile/`
-  and `Skills/` are read only when the owner opens or pins them.
+  and `Skills/` are read only when the owner opens or pins them. `find_notes` lists notes by
+  type, person, topic, folder or date from `sources`: a question search cannot answer ("my
+  meetings with X since March").
+- A recording too long to show whole is shown as its facts and one line saying how to page
+  the transcript (`blocks.Note.head`).
 
 ## Masking: the decisions
 
@@ -114,7 +125,7 @@ The copilot is a vault assistant shaped like the Pi coding agent, on the same mo
 - **`pii_by` says the whole transcript was checked, and by which version**: `slim mask` redoes
   notes by it. An append never adds or changes it, and removes it when masking is off.
 - **`slim mask` splices** (`recorder/mask.py`; a model job, `--dry-run` too): only the masked
-  spans (transcript, SLIM's summary) and the `pii_*` lines change, and a note it cannot restore
+  spans (transcript, SLIM's facts or summary) and the `pii_*` lines change, and a note it cannot restore
   byte for byte is refused; rebuilding the head once deleted the owner's text. It compacts the
   index after a changing run; when the server holds the DB, `slim mask --compact` does it
   later. Saved chats and the copilot's pre-edit copies in `DATA_DIR/threads/` are not reached.
@@ -122,7 +133,7 @@ The copilot is a vault assistant shaped like the Pi coding agent, on the same mo
 - **Measured on synthetic calls only** (`scripts/pii_eval`; `calls` and `text` without
   `--no-model` are model jobs), never the owner's recordings; the gate is recall on cued secrets.
   Not caught: a value with no cue and no shape, or garbled with no strong cue beside it (it
-  stays in the audio too); typed notes the summary repeats.
+  stays in the audio too); typed notes the facts repeat.
 
 ## Where things live
 
@@ -159,7 +170,7 @@ import no package. The plugin's `obsidian/src/` mirrors this with `recorder/`, `
 - **Never call the model server directly; go through `slim/llm.py`.** It handles: explicit
   `enable_thinking` on every call (unset, thinking eats the cap and returns ""); capped
   `num_predict` and `maxLength` under a JSON grammar (greedy decoding loops forever);
-  LaTeX backslashes, which JSON mangles (`capture.summarize._repair`); tool calls sent raw to
+  LaTeX backslashes, which JSON mangles (`capture.facts._repair`); tool calls sent raw to
   `/completion` and read by `llm_render._Reader`. An overlong prompt is refused (HTTP 400),
   never cut. Runs differ even at temperature 0: compare evals case by case.
 - **A filed note can be unreachable.** The copilot reads SQLite, so anything that
@@ -177,8 +188,12 @@ import no package. The plugin's `obsidian/src/` mirrors this with `recorder/`, `
 - **SLIM never rewrites a transcript on its own**; a change the owner asks for (masking, an
   edit) is fine. Derived state is rebuildable, but a rebuild mints new source ids and strands
   saved chats, so schema changes are migrations.
-- **Derived text is kept out of the index** (the recorder's summary is blanked before
-  chunking), so SLIM never retrieves its own opinions as evidence.
+- **Derived text is kept out of the index** (the recorder's derived section is blanked before
+  chunking), so SLIM never retrieves its own opinions as evidence. The one exception: a fact
+  whose quote code finds in the note's own transcript or typed notes, or that was read from a
+  screenshot (the owner's ruling: their slides hold equations they will not type out), is
+  indexed as one `Facts` fragment. Ingest re-checks from the note's text, so an unconfirmed
+  fact or the `Other` section never is.
 - **Failures are traced** with `trace.record`: machine facts, never prose or chain-of-thought.
 - **The index is pinned to its vault** (`vault/identity.py`): ingest's sweep deletes every
   source it cannot find, and vault discovery can change with nobody asking. A real move is
