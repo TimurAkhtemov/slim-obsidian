@@ -13,7 +13,7 @@ from .conftest import scripted
 
 OPEN = "Notes/school/n.md"
 NOTE = "# Title\n\nIntro para.\n\n## A\n\nText a.\n"
-LOOKUPS = ["search", "read_note", "list_folder"]
+LOOKUPS = ["search", "read_note", "list_folder", "find_notes"]
 RESET = None                    # a new model call: the plugin clears the text streamed so far
 ALL_TOOLS = [*LOOKUPS, "plan", "replace", "edit_text", "insert", "move", "create_note"]
 

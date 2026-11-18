@@ -14,6 +14,7 @@ import re
 from dataclasses import dataclass
 
 from ..index.chunk import TRANSCRIPT_MARKER
+from ..vault import facts
 from ..vault.frontmatter import parse_frontmatter
 
 _MEETING_OPEN = re.compile(r"^\s*(`{3,})slim-meeting")
@@ -616,9 +617,13 @@ class Note:
             if not shown and (block.locked or len(block.text) > limit):
                 h = block.handle
                 if block.locked:
-                    piece = (f"[locked {h}] (part of the recording, {len(block.text):,} characters; "
-                             f'read_note("{path}", "{h}") pages through it, or search(query, folder="{path}") '
-                             "finds passages)\n\n")
+                    # The recording's facts stand in for it: short, and each one was looked for
+                    # in the transcript this line leaves out.
+                    held = facts.plain(facts.section(block.text))
+                    piece = (f"Facts from this recording:\n{held}\n\n" if held else "") + (
+                        f"[locked {h}] (part of the recording, {len(block.text):,} characters; "
+                        f'read_note("{path}", "{h}") pages through it, or search(query, folder="{path}") '
+                        "finds passages)\n\n")
                 else:
                     self.paged.add(h)
                     piece = (f"[{h}: too long to show] ({len(block.text):,} characters; "

@@ -61,8 +61,8 @@ Use the replace, edit_text, insert and move tools for a small change and for eac
 # note (none, plain, too long) changed the prompt from its first token and re-read the pins and
 # the history. With no note it may change, a call to an edit tool is refused (`run._turn`'s
 # `no_edit`), with a reason the model reads.
-LOOKING = """When the question needs a note you have not been shown, look for it with search, read_note and
-list_folder. The open note is already shown: never look it up, except a part it says is not shown.
+LOOKING = """When the question needs a note you have not been shown, look for it with search, read_note,
+list_folder and find_notes. The open note is already shown: never look it up, except a part it says is not shown.
 A plain question about the open note needs no tool."""
 CREATING = "create_note makes a new note, in a folder that already exists."
 CANNOT_EDIT = ("When no note is shown, or a note is shown without handles, it can't be edited here: if they ask\n"
@@ -87,6 +87,7 @@ LOOP_TOOL_LINES = {
     "search": "Search the vault's notes for a topic; returns the best passages with their note paths",
     "read_note": "Read a note, whole or one section of it",
     "list_folder": "List a folder's folders and notes",
+    "find_notes": "List notes by type, person, topic, folder or date",
     "plan": "Start a larger change to the open note: an intro, its headings in order, the steps",
     "replace": "Replace a block, a section or a range of the open note with new Markdown",
     "edit_text": "Change a few words inside one block of the open note",

@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from .. import config as config_mod, llm
 from . import edits as edits_mod, lookup, skills as skills_mod
 from ..index import embed as embed_mod, ingest as ingest_mod, search as search_mod
-from ..vault import note_images
+from ..vault import facts, note_images
 from ..index.chunk import HEADING, source_text
 from ..vault.frontmatter import body_after_frontmatter, parse_frontmatter
 
@@ -141,6 +141,11 @@ def section_of(text: str, heading: str) -> str | None:
     """The body under the first heading named `heading`, up to the next heading at its level
     or above. None when the note has no such section, or it is empty."""
     want = heading.strip().lstrip("#").strip().casefold()
+    if want == "facts":
+        # A recording's facts sit in the derived fence, which is blanked below.
+        held = facts.plain(facts.section(text))
+        if held:
+            return held
     # SLIM's own summary is blanked first (it may carry a "Notes" heading of its own) and the
     # `slim-meeting` fence around a recording's sections comes off, as ingest does; then a
     # `# comment` inside a code fence is code, not a heading — as in `chunk.chunk_markdown`.

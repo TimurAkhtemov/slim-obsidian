@@ -1,14 +1,17 @@
-"""LOOKUP — three read-only tools that let the model look in the vault: `search` (the index),
-`read_note` (a note or one section of it) and `list_folder`. They see only what the index sees
+"""LOOKUP — four read-only tools that let the model look in the vault: `search` (the index),
+`read_note` (a note or one section of it), `list_folder`, and `find_notes` (notes by type,
+person, topic, folder or date, from the index's `sources`). They see only what the index sees
 (`config.EXCLUDED_TOP` is closed to them), except the open note, which is read as the editor
 holds it, with its block handles, and what the owner `@`-pinned, which read_note and list_folder
 open wherever it is (search never sees an excluded folder). Nothing here writes. `Reader.call` never raises: bad input
 comes back as "refused: <reason>" for the model to read."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import unicodedata
+from datetime import date
 from pathlib import Path, PurePosixPath
 
 from . import blocks, edits
@@ -19,6 +22,7 @@ SEARCH_HITS = 8
 PASSAGE_CHARS = 600
 READ_MAX_CHARS = 40_000
 LIST_MAX = 200
+FIND_MAX = 50
 
 _TOP_CF = {name.casefold() for name in EXCLUDED_TOP}
 _DIRS_CF = {name.casefold() for name in EXCLUDED_DIRS}
@@ -52,8 +56,19 @@ TOOLS: dict[str, dict] = {
             "path": {"type": "string", "description": "the folder's vault path, or \"\" for the root"}},
             "required": ["path"]},
         "apply": None},
+    "find_notes": {
+        "description": "List notes by what they are: type, a person in them, a topic, a folder, a "
+                       "date range. Returns date, type, title and path, newest first.",
+        "parameters": {"type": "object", "properties": {
+            "type": {"type": "string", "description": "optional: the note's type, such as meeting-note or lecture"},
+            "person": {"type": "string", "description": "optional: a name, or part of one, of someone in the note"},
+            "topic": {"type": "string", "description": "optional: one of the note's topics, or part of one"},
+            "folder": {"type": "string", "description": "optional: only notes under this folder"},
+            "after": {"type": "string", "description": "optional: dated on or after this day, YYYY-MM-DD"},
+            "before": {"type": "string", "description": "optional: dated on or before this day, YYYY-MM-DD"}}},
+        "apply": None},
 }
-NAMES = ("search", "read_note", "list_folder")
+NAMES = ("search", "read_note", "list_folder", "find_notes")
 
 
 class _Refused(Exception):
@@ -318,6 +333,72 @@ class Reader:
         if path and not (edits._exact(self.vault, path) and (self.vault / path).is_dir()):
             raise _Refused(f"there is no folder '{raw}'")
         return listing(self.vault / path, root=not path)
+
+
+    # --- find_notes -----------------------------------------------------------------------
+
+    def _find_notes(self, args: dict) -> str:
+        """Notes by what their frontmatter says, from `sources`: the question a search cannot
+        answer ("my meetings with Dana since March"). Dates are inclusive."""
+        if self.con is None:
+            raise _Refused("find_notes is not available")
+        want = {}
+        for key in ("type", "person", "topic", "folder", "after", "before"):
+            value = args.get(key)
+            if value is not None and not isinstance(value, str):
+                raise _Refused(f"{key} must be text")
+            want[key] = (value or "").strip()
+        for key in ("after", "before"):
+            if want[key]:
+                try:
+                    if len(want[key]) != 10:
+                        raise ValueError
+                    date.fromisoformat(want[key])
+                except ValueError:
+                    raise _Refused(f"{key} must be a date like 2026-03-02") from None
+        prefix = ""
+        if want["folder"].strip("/"):
+            pure = _check(_clean(want["folder"]))
+            prefix = pure.as_posix()
+            if not (edits._exact(self.vault, prefix) and (self.vault / prefix).is_dir()):
+                raise _Refused(f"there is no folder '{want['folder']}'; list_folder shows what exists")
+            prefix += "/"
+
+        def holds(stored: str | None, part: str) -> bool:
+            part = part.casefold()
+            return any(part in str(item).casefold() for item in json.loads(stored or "[]"))
+
+        found, types = [], set()
+        for row in self.con.execute(
+                "SELECT path, title, type, authored_at, people, topics FROM sources WHERE deleted = 0"):
+            path = row["path"]
+            if not searchable(path) or edits.note_path(path) is None or not path.startswith(prefix):
+                continue
+            kind, day = (row["type"] or "").strip(), str(row["authored_at"] or "")[:10]
+            if kind:
+                types.add(kind)
+            if want["type"] and kind.casefold() != want["type"].casefold():
+                continue
+            if want["person"] and not holds(row["people"], want["person"]):
+                continue
+            if want["topic"] and not holds(row["topics"], want["topic"]):
+                continue
+            if (want["after"] and not day >= want["after"]) or (want["before"] and not "" < day <= want["before"]):
+                continue
+            title = row["title"] or PurePosixPath(path).stem
+            found.append((day, path, f"{day or 'undated'} · {kind or 'untyped'} · {title} — {path}"))
+        if not found:
+            known = {t.casefold() for t in types}
+            if want["type"] and want["type"].casefold() not in known and types:
+                return "no notes match; the types notes have: " + ", ".join(sorted(types))
+            return "no notes match"
+        # Newest first, undated last; the path settles a tie so the list is the same every time.
+        found.sort(key=lambda item: item[1])
+        found.sort(key=lambda item: item[0], reverse=True)
+        shown = found[:FIND_MAX]
+        self.seen.extend(path for _, path, _ in shown)
+        more = len(found) - len(shown)
+        return "\n".join([line for _, _, line in shown] + ([f"({more} more; narrow it)"] if more else []))
 
 
 def _split_pages(text: str) -> list[str]:

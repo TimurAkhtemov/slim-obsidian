@@ -424,6 +424,8 @@ def _looking(name: str, args) -> str:
         return f"Reading {PurePosixPath(path).stem or 'a note'}"
     if name == "list_folder":
         return f"Listing {path or 'the vault'}"
+    if name == "find_notes":
+        return "Finding notes"
     return "Searching"
 
 
@@ -449,6 +451,10 @@ def _tool_label(name: str, args, lookups: lookup_mod.Reader, plain) -> str:
     path = text("path").strip("/")
     if name == "list_folder":
         return f"Listed {path}/" if path else "Listed the vault"
+    if name == "find_notes":
+        said = [f"{key} {text(key)}" for key in ("type", "person", "topic", "folder", "after", "before")
+                if text(key)]
+        return "Found notes" + (": " + ", ".join(said) if said else "")
     section = text("section")
     if section and lookups.open_note is not None and path == lookups.open_note[0]:
         paged = _PAGED.fullmatch(section)

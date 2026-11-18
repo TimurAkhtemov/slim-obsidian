@@ -307,3 +307,9 @@ def test_a_note_without_images_adds_no_message(con, vault, monkeypatch):
     seen = scripted(monkeypatch, ("Hm.", []))
     copilot_turn.run_turn(con, path, "Hm?", [], "medium", vault=vault)
     assert [m["role"] for m in seen[0]["messages"]] == ["system", "user"]
+
+
+def test_loop_system_names_find_notes():
+    assert "- find_notes: List notes by type, person, topic, folder or date" in copilot_turn.loop_system()
+    assert copilot_turn.LOOP_TOOLS[:4] == ["search", "read_note", "list_folder", "find_notes"]
+    assert "find_notes" in copilot_turn.LOOKING

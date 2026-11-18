@@ -181,3 +181,14 @@ def test_a_pin_that_is_gone_or_outside_the_vault_is_left_out(con, vault):
 
 def test_no_pins_no_message(con, vault):
     assert context.pinned_message(con, vault, []) == ("", [], [])
+
+
+def test_closed_recording_facts_read_by_section():
+    """The derived fence is blanked before sections are found, so Facts is read from the fence."""
+    text = ("---\ntitle: x\n---\n\n````slim-meeting\n<!-- slim:summary prompt=\"facts-v1\" -->\n"
+            "## Facts\n\n### People\n- Dana Reyes — recruiter <!--q this is dana reyes -->\n"
+            "<!-- /slim:summary -->\n\n## Transcript\n\nThis is Dana Reyes.\n````\n")
+    assert context.section_of(text, "Facts") == "### People\n- Dana Reyes — recruiter"
+    assert context.section_of(text, "## facts") == "### People\n- Dana Reyes — recruiter"
+    assert context.section_of(text.replace("## Facts", "## Summary"), "Facts") is None
+    assert context.section_of("# A\n\n## Facts\n\nmine\n", "Facts") == "mine"

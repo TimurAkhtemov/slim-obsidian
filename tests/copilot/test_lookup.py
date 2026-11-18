@@ -257,3 +257,96 @@ def test_a_block_just_under_the_limit_is_shown_whole_never_paged(vault):
     out = r.call("read_note", {"path": path, "section": "b1"})
     assert "too long" not in out and "para para" in out
     assert not note.paged and note.blocks[0].handle in r.shown
+
+
+# --- find_notes: list notes by what they are --------------------------------------------------
+
+def note(con, vault, path, *, title, type="", date="", people=(), topics=()):
+    head = [f"title: {title}"] + ([f"type: {type}"] if type else []) + ([f"date: {date}"] if date else [])
+    head += [f"people: [{', '.join(people)}]"] if people else []
+    head += [f"topics: [{', '.join(topics)}]"] if topics else []
+    target = vault / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("---\n" + "\n".join(head) + "\n---\n\nbody\n", encoding="utf-8")
+    ingest(con, vault, path)
+
+
+@pytest.fixture
+def filed(con, vault):
+    note(con, vault, "Notes/jobs/recruiter-call.md", title="Recruiter call", type="meeting-note",
+         date="2026-03-02", people=["Dana Reyes", "Sam Ito"], topics=["pay", "onsite"])
+    note(con, vault, "Notes/school/cs-201/kernels.md", title="Kernels", type="lecture",
+         date="2026-03-05", topics=["svm"])
+    note(con, vault, "Notes/jobs/old-call.md", title="Old call", type="meeting-note",
+         date="2025-11-20", people=["Dana Reyes"])
+    note(con, vault, "Notes/jobs/loose.md", title="Loose")
+    return lookup.Reader(con, vault)
+
+
+def test_find_notes_filters_by_person_type_and_date(filed):
+    out = filed.call("find_notes", {"person": "dana", "type": "meeting-note", "after": "2026-01-01"})
+    assert out.splitlines() == ["2026-03-02 · meeting-note · Recruiter call — Notes/jobs/recruiter-call.md"]
+    assert filed.seen == ["Notes/jobs/recruiter-call.md"]
+
+
+def test_find_notes_filters_by_topic_folder_and_before(filed):
+    assert "Kernels" in filed.call("find_notes", {"topic": "SVM"})
+    out = filed.call("find_notes", {"folder": "Notes/jobs", "before": "2026-03-02"})
+    assert [ln.split(" — ")[1] for ln in out.splitlines()] == [
+        "Notes/jobs/recruiter-call.md", "Notes/jobs/old-call.md"]      # the day itself is included
+    assert filed.call("find_notes", {"folder": "Notes/jobs/"}).count("\n") == 2
+
+
+def test_find_notes_with_no_filter_lists_the_newest_first_and_undated_last(filed):
+    out = filed.call("find_notes", {}).splitlines()
+    assert [ln.split(" · ")[0] for ln in out] == ["2026-03-05", "2026-03-02", "2025-11-20", "undated"]
+    assert out[-1] == "undated · untyped · Loose — Notes/jobs/loose.md"
+
+
+def test_find_notes_is_capped_and_says_how_many_more(con, vault):
+    for i in range(lookup.FIND_MAX + 3):
+        note(con, vault, f"Notes/n{i:02}.md", title=f"N{i}", date=f"2026-01-{i % 28 + 1:02}")
+    out = lookup.Reader(con, vault).call("find_notes", {}).splitlines()
+    assert len(out) == lookup.FIND_MAX + 1 and out[-1] == "(3 more; narrow it)"
+
+
+@pytest.mark.parametrize("args", [{"after": "March 2"}, {"before": "2026-13-01"}, {"after": 20260302},
+                                  {"person": ["dana"]}, {"folder": "../x"}, {"folder": "Notes/nope"},
+                                  {"folder": "Profile"}])
+def test_find_notes_refuses_bad_input_with_a_reason(filed, args):
+    assert filed.call("find_notes", args).startswith("refused:")
+
+
+def test_find_notes_never_lists_an_excluded_folder(con, vault, filed):
+    note(con, vault, "Notes/a.md", title="Kept", type="idea")
+    con.execute("UPDATE sources SET path = 'Profile/me.md' WHERE path = 'Notes/a.md'")
+    con.execute("UPDATE sources SET deleted = 1 WHERE path = 'Notes/jobs/loose.md'")
+    out = filed.call("find_notes", {})
+    assert "Profile" not in out and "Loose" not in out and "Kernels" in out
+
+
+def test_find_notes_names_the_types_that_exist_when_none_matches(filed):
+    assert filed.call("find_notes", {"person": "nobody"}) == "no notes match"
+    assert filed.call("find_notes", {"type": "interview"}) == (
+        "no notes match; the types notes have: lecture, meeting-note")
+
+
+def test_find_notes_is_refused_without_an_index(vault):
+    assert lookup.Reader(None, vault).call("find_notes", {}).startswith("refused:")
+
+
+def test_find_notes_is_one_of_the_tools():
+    assert lookup.NAMES[-1] == "find_notes"
+    assert set(lookup.TOOLS["find_notes"]["parameters"]["properties"]) == {
+        "type", "person", "topic", "folder", "after", "before"}
+    assert "required" not in lookup.TOOLS["find_notes"]["parameters"]
+    assert [t["function"]["name"] for t in edits.ollama_tools(["find_notes"])] == ["find_notes"]
+
+
+def test_the_chat_names_what_find_notes_filtered_by(vault):
+    from slim.copilot import run
+    reader = lookup.Reader(None, vault)
+    assert run._tool_label("find_notes", {"person": "dana", "type": "meeting-note", "after": None},
+                           reader, str) == "Found notes: type meeting-note, person dana"
+    assert run._tool_label("find_notes", {}, reader, str) == "Found notes"
+    assert run._looking("find_notes", {}) == "Finding notes"

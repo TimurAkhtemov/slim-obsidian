@@ -254,3 +254,36 @@ def test_head_names_a_locked_block_too_long_to_show_and_goes_on():
     assert f'[locked {fence}]' in text and f'read_note("Notes/call.md", "{fence}")' in text
     assert 'search(query, folder="Notes/call.md")' in text
     assert [b.text for b in kept if not b.locked] == ["My notes.\n"]
+
+
+# --- a recording too long to show still shows its facts ---------------------------------------
+
+FACTS_FENCE = """<!-- slim:summary prompt="facts-v1" -->
+## Facts
+
+### People
+- Dana Reyes — recruiter <!--q this is dana reyes i'm the recruiter -->
+
+### Numbers
+- Signing bonus: 40k *(unconfirmed)* <!--q signing bonus of forty thousand -->
+<!-- /slim:summary -->
+"""
+
+
+def test_long_recording_stub_carries_its_facts():
+    text = ("---\ntitle: x\n---\n\n````slim-meeting\n" + FACTS_FENCE + "\n## Transcript\n\n"
+            + "Me: words words words.\n" * 3000 + "````\n\nMy notes.\n")
+    note = Note(text)
+    rendered, _, _ = note.head(note.blocks, 40_000, "Notes/a/rec.md")
+    assert "- Dana Reyes — recruiter\n" in rendered and "<!--q" not in rendered
+    assert "- Signing bonus: 40k *(unconfirmed)*" in rendered      # the mark stays; the quote goes
+    assert rendered.index("Dana Reyes") < rendered.index("[locked b")
+    assert "My notes." in rendered and len(rendered) < 3000
+
+
+def test_a_stub_for_an_old_summary_recording_is_one_line_as_before():
+    text = ("---\ntitle: x\n---\n\n````slim-meeting\n" + FACTS_FENCE.replace("## Facts", "## Summary")
+            + "\n## Transcript\n\n" + "Me: words words words.\n" * 3000 + "````\n")
+    note = Note(text)
+    rendered, _, _ = note.head(note.blocks, 40_000, "Notes/a/rec.md")
+    assert "Dana Reyes" not in rendered and "[locked b" in rendered

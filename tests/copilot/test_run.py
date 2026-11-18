@@ -38,7 +38,7 @@ def write(root: Path, path: str, body: str) -> Path:
 NOTE = "# Title\n\nIntro para.\n\n## A\n\nText a.\n- one\n- two\n\n## B\n\nText b.\n"
 NOTE3 = "# Title\n\n## A\n\na\n\n## B\n\nb\n\n## C\n\nc\n"
 STEP_TOOLS = ["replace", "edit_text", "insert", "move"]
-LOOP_TOOLS = ["search", "read_note", "list_folder", "plan", *STEP_TOOLS, "create_note"]
+LOOP_TOOLS = ["search", "read_note", "list_folder", "find_notes", "plan", *STEP_TOOLS, "create_note"]
 
 
 def flaky(monkeypatch, seen, *failing):
