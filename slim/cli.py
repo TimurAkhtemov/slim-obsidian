@@ -259,6 +259,45 @@ def cmd_mask(args):
         raise SystemExit(1)
 
 
+def cmd_facts(args):
+    """Bring recordings filed before facts to facts (`recorder/backfill.py`): one model call
+    per recording, one at a time. Non-zero when a note failed or was written but not
+    re-indexed."""
+    from . import llm
+    from .recorder import backfill
+
+    if not args.backfill:
+        print("pass --backfill (add --dry-run to list what it would convert)")
+        raise SystemExit(2)
+    identity.require_vault_dir()
+    if not args.dry_run:
+        con = db.connect()
+        try:
+            identity.require_vault_identity(con)
+        finally:
+            con.close()
+        if llm.busy():
+            # One model job at a time on this machine: a second one beside it can exhaust
+            # memory the GPU cannot swap.
+            print("the model server is busy with another job; run this when it is idle")
+            raise SystemExit(1)
+    failed = []
+
+    def say(line: str) -> None:
+        if "not re-indexed" in line:
+            failed.append(line)
+        print(line, flush=True)
+
+    totals = backfill.run(VAULT, limit=args.limit, dry_run=args.dry_run, out=say)
+    if args.dry_run:
+        return
+    left = totals["pending"] - totals["converted"]
+    print(f"{totals['converted']} converted, {totals['failed']} failed, "
+          f"{totals['empty']} with nothing extracted, {left} still pending")
+    if totals["failed"] or failed:
+        raise SystemExit(1)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="slim", description="Sparse Local Intelligence & Memory")
     sub = ap.add_subparsers(dest="cmd", required=False)
@@ -302,6 +341,20 @@ def main():
                    help="only compact the index, so masked text leaves its free pages "
                         "(run with the server stopped)")
     p.set_defaults(fn=cmd_mask)
+
+    p = sub.add_parser(
+        "facts", help="extract facts for recordings filed before facts existed",
+        epilog="Replaces every existing summary, hand-edited ones included, with facts checked "
+               "against the transcript. Transcripts and your notes are not touched. Run "
+               "scripts/backup.sh first, and `slim mask --all` before this so the facts are "
+               "extracted from masked transcripts. Safe to stop and rerun: a converted "
+               "recording is skipped.")
+    p.add_argument("--backfill", action="store_true", help="convert the recordings still pending")
+    p.add_argument("--limit", type=int, default=None, metavar="N",
+                   help="stop after N recordings are converted")
+    p.add_argument("--dry-run", dest="dry_run", action="store_true",
+                   help="list what would be converted; call no model, write nothing")
+    p.set_defaults(fn=cmd_facts)
 
     args = ap.parse_args()
     if not args.cmd:

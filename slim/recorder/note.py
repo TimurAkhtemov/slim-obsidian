@@ -456,6 +456,42 @@ def replace_summaries(text: str, summaries: list[str]) -> str:
     return text
 
 
+_NOTES_LINE = re.compile(r"(?m)^## Notes[ \t]*\r?$")
+
+
+def set_facts(text: str, facts_md: str) -> str:
+    """The note with its derived section replaced by these facts (as `capture.facts.render`
+    gives them), under `## Facts` and the current prompt version, and nothing else moved.
+
+    A splice, for a note already filed (`slim facts --backfill`). ⚠ NOT
+    `replace_review_sections`, which rebuilds everything above the transcript from summary and
+    notes and so drops text the owner wrote around them. A note with no derived section gets
+    one just above `## Notes`, else above the transcript. Raises ValueError for a note this
+    cannot place it in: more than one derived block, one the locators cannot see, a backtick
+    run that would close the meeting block."""
+    scope, offset, fm_end = _managed_scope(text)
+    at = _transcript_at(scope, fm_end)
+    if at < 0:
+        raise ValueError("recorded note has no transcript section")
+    end = _before_transcript(scope, at)
+    found = list(_SUMMARY_RE.finditer(scope, fm_end, end))
+    if len(found) > 1 or summary_openers(text) != len(found):
+        raise ValueError("summary block: the note has a derived section this cannot replace")
+    for marker in (SUMMARY_CLOSE, SUMMARY_OPEN):
+        facts_md = facts_md.replace(marker, "")
+    block = split_meeting_block(text)
+    if block is not None and _longest_backticks(facts_md) >= len(block.opener) - len(block.opener.lstrip("`")):
+        raise ValueError("the facts have a backtick run that would close the meeting block")
+    fence = (f'{SUMMARY_OPEN} prompt="{RECORD_PROMPT_VERSION}" -->\n{FACTS_HEADING}\n\n'
+             f"{facts_md.strip()}\n{SUMMARY_CLOSE}")
+    if found:
+        a, b = offset + found[0].start(), offset + found[0].end()
+        return text[:a] + fence + text[b:]
+    notes = _NOTES_LINE.search(scope, fm_end, at)
+    a = offset + (notes.start() if notes else at)
+    return text[:a] + fence + "\n\n" + text[a:]
+
+
 def write_note_text(path: Path, text: str) -> None:
     """The one way a recorded note is written after it exists.
 

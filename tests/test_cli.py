@@ -361,3 +361,89 @@ def test_mask_refuses_an_explicit_symlinked_note(monkeypatch, mask_vault, capsys
     assert e.value.code not in (0, None)
     assert capsys.readouterr().out.splitlines()[0] == "Notes/w/link.md  (error: symlink)"
     assert (v / "Notes/w/link.md").is_symlink() and (v / "Notes/w/a.md").read_bytes() == before
+
+
+# --- slim facts ---------------------------------------------------------------------------
+
+def _run_facts(monkeypatch, *argv):
+    import sys
+    monkeypatch.setattr(sys, "argv", ["slim", "facts", *argv])
+    cli.main()
+
+
+@pytest.fixture
+def facts_vault(tmp_path, monkeypatch):
+    from slim import llm
+    from slim.recorder import state
+    from tests.recorder.test_backfill import old
+    v = tmp_path / "vault"
+    old(v, "Notes/w/a.md", date="2026-03-01")
+    old(v, "Notes/w/b.md", date="2026-03-02")
+    monkeypatch.setattr(cli, "VAULT", v)
+    monkeypatch.setattr(identity, "require_vault_dir", lambda: None)
+    monkeypatch.setattr(identity, "require_vault_identity", lambda con, **kw: None)
+    monkeypatch.setattr(state, "index_now", lambda vault, rel, **kw: {"note": rel})
+    monkeypatch.setattr(llm, "busy", lambda: False)
+    return v
+
+
+def test_facts_dry_run_lists_and_calls_nothing(monkeypatch, facts_vault, capsys):
+    from slim import llm
+    from slim.capture import facts
+    monkeypatch.setattr(llm, "busy", lambda: True)          # a dry run is no model job
+    monkeypatch.setattr(facts, "extract", lambda *a, **k: 1 / 0)
+    before = (facts_vault / "Notes/w/a.md").read_bytes()
+    _run_facts(monkeypatch, "--backfill", "--dry-run")
+    assert capsys.readouterr().out.splitlines() == [
+        "Notes/w/a.md", "Notes/w/b.md", "dry run: 2 recordings would be converted"]
+    assert (facts_vault / "Notes/w/a.md").read_bytes() == before
+
+
+def test_cli_refuses_when_model_is_busy(monkeypatch, facts_vault, capsys):
+    from slim import llm
+    from slim.capture import facts
+    monkeypatch.setattr(llm, "busy", lambda: True)
+    monkeypatch.setattr(facts, "extract", lambda *a, **k: 1 / 0)
+    with pytest.raises(SystemExit) as e:
+        _run_facts(monkeypatch, "--backfill")
+    assert e.value.code == 1 and "busy" in capsys.readouterr().out
+    assert "## Summary" in (facts_vault / "Notes/w/a.md").read_text()
+
+
+def test_facts_backfill_converts_up_to_the_limit_and_reports(monkeypatch, facts_vault, capsys):
+    from slim.recorder import backfill
+    from tests.recorder.test_backfill import extracting
+    monkeypatch.setattr(backfill.facts, "extract", extracting())
+    real = backfill.run
+    monkeypatch.setattr(backfill, "run", lambda vault, **kw: real(vault, **{**kw, "extract": extracting()}))
+    _run_facts(monkeypatch, "--backfill", "--limit", "1")
+    out = capsys.readouterr().out.splitlines()
+    assert out == ["Notes/w/a.md  converted (4 facts, 1 unconfirmed)",
+                   "1 converted, 0 failed, 0 with nothing extracted, 1 still pending"]
+    assert "## Facts" in (facts_vault / "Notes/w/a.md").read_text()
+    assert "## Summary" in (facts_vault / "Notes/w/b.md").read_text()
+
+
+def test_facts_without_backfill_says_what_to_pass(monkeypatch, facts_vault):
+    with pytest.raises(SystemExit) as e:
+        _run_facts(monkeypatch)
+    assert e.value.code == 2
+
+
+def test_busy_reads_the_server_s_slots_and_is_false_when_it_cannot_tell(monkeypatch):
+    import io, json
+    from slim import llm
+
+    def serving(slots):
+        return lambda url, timeout=None: io.BytesIO(json.dumps(slots).encode())
+
+    monkeypatch.setattr(llm.urllib.request, "urlopen", serving([{"id": 0, "is_processing": False},
+                                                                 {"id": 1, "is_processing": True}]))
+    assert llm.busy() is True
+    monkeypatch.setattr(llm.urllib.request, "urlopen", serving([{"id": 0, "is_processing": False}]))
+    assert llm.busy() is False
+
+    def down(url, timeout=None):
+        raise OSError("connection refused")
+    monkeypatch.setattr(llm.urllib.request, "urlopen", down)
+    assert llm.busy() is False

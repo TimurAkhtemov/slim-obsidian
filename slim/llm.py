@@ -27,6 +27,7 @@ from . import llm_render
 # open note's images), `--jinja`, and a per-slot window of at least RESIDENT_CTX.
 SERVER = "http://127.0.0.1:8080"
 CHAT_URL = SERVER + "/v1/chat/completions"
+SLOTS_URL = SERVER + "/slots"
 TEMPLATE_URL = SERVER + "/apply-template"
 COMPLETION_URL = SERVER + "/completion"
 # A streamed call asks its caller's should_stop() this often: a write to a closed client is how
@@ -422,3 +423,16 @@ def chat_json_stream(messages: list[dict], schema: dict, **kw) -> tuple[dict, di
         raise LLMError(f"model returned non-JSON under a streamed schema: {content[:200]!r}") from e
 
 
+
+
+def busy() -> bool:
+    """Whether the model server is generating for someone right now (llama-server's `/slots`:
+    one entry per slot, `is_processing` while it works). For a long batch job to refuse to
+    start beside another model job. False when it cannot tell: a server that is down or was
+    started without the endpoint is not evidence of a job."""
+    try:
+        with urllib.request.urlopen(SLOTS_URL, timeout=3) as resp:
+            slots = json.load(resp)
+        return any(bool(slot.get("is_processing")) for slot in slots)
+    except Exception:                       # noqa: BLE001 - cannot tell
+        return False
