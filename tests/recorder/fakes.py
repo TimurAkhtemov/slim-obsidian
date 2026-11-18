@@ -32,8 +32,9 @@ def _draft(tmp_path: Path, *, recording_id: str = "t", text: str = "- a draft no
 
 def _fakes(monkeypatch, *, transcript="the kernel trick", summary="Derived the kernel trick.",
            dest="Notes/school/CS201 ML",
-           transcribe_raises=False, summarize_raises=False, tokens=(), ask_model=None):
-    from slim.capture import audio, pii, summarize, transcribe
+           transcribe_raises=False, summarize_raises=False, tokens=(), ask_model=None,
+           extracted=None):
+    from slim.capture import audio, pii, facts, transcribe
     from slim.recorder import suggest
 
     def fake_tx(p, model=None):
@@ -45,10 +46,10 @@ def _fakes(monkeypatch, *, transcript="the kernel trick", summary="Derived the k
     def fake_sum(*a, **k):
         if summarize_raises:
             raise RuntimeError("model is down")
-        return summarize.Summary(overview=summary)
+        return extracted or facts.Facts(other=[summary])
 
     monkeypatch.setattr(transcribe, "transcribe", fake_tx)
-    monkeypatch.setattr(summarize, "summarize", fake_sum)
+    monkeypatch.setattr(facts, "extract", fake_sum)
     # The password pass never reaches a model here: a test that wants it passes its own.
     monkeypatch.setattr(pii, "ask_model", ask_model or (lambda window: None))
     # The staged bytes are not audio; ffmpeg has its own suite (tests/capture/test_audio.py).

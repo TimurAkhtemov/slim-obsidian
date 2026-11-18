@@ -59,7 +59,7 @@ def _extract_note_images(notes_md: str, vault: Path, *, note_rel: str | None = N
     """The images embedded in their notes, for the summary (`note_images.load`).
 
     Returns (cleaned_notes, base64_images) where cleaned_notes has the embeds stripped (a file
-    name in the text is noise to the summarizer) and base64_images is ready for Ollama's message
+    name in the text is noise to the model) and base64_images is ready for Ollama's message
     ``images`` field.
     """
     embeds = note_images.NOTE_EMBED_RE.findall(notes_md)
@@ -229,7 +229,7 @@ def handle_record(*, audio_rel: str | list[str], notes_md: str | None = None,
     """One finished recording -> one FILED note, plus the card that refines it.
 
     ⚠ **The note is written before this returns, and filing never depends on a model.** The
-    card adjusts a note that is already on disk; it is not a gate. A SUMMARY or TITLE failure
+    card adjusts a note that is already on disk; it is not a gate. A FACTS or TITLE failure
     degrades the note's content rather than costing the recording.
 
     ⚠ **A TRANSCRIPT FAILURE IS DIFFERENT AND RAISES** (2026-08-23): the transcript IS the
@@ -238,7 +238,7 @@ def handle_record(*, audio_rel: str | list[str], notes_md: str | None = None,
     `_incoming`, where the plugin's error screen names it and a retry is one button.
     """
     from . import note as note_writer
-    from ..capture import enrich, pii, summarize, transcribe
+    from ..capture import enrich, facts, pii, transcribe
     from . import suggest
     from ..config import VAULT as _VAULT
 
@@ -290,7 +290,7 @@ def handle_record(*, audio_rel: str | list[str], notes_md: str | None = None,
     # Keep the Transcript, not just its text: `asr_model` and `audio_seconds` are deterministic
     # facts about how these words were produced, and the note records them. They stay absent
     # when transcription fails rather than being invented.
-    asr_model, audio_seconds, transcribed_at, speakers_by = "", None, None, ""
+    asr_model, audio_seconds, speakers_by = "", None, ""
     gots, words, seconds, wall = [], 0, 0.0, 0.0
     try:
         for i, seg in enumerate(segments, start=1):
@@ -320,7 +320,6 @@ def handle_record(*, audio_rel: str | list[str], notes_md: str | None = None,
     gots, counts, reasons, seg_spans = _mask_or_refuse(gots, job_id)
     text = _join_segments(gots)
     audio_seconds = seconds or None
-    transcribed_at = datetime.now(timezone.utc)
     progress("transcribed", "Transcript ready", f"Captured {words} words",
              metrics={"transcript_words": words, "audio_seconds": seconds,
                       "transcription_seconds": wall, "segments": len(segments),
@@ -336,41 +335,38 @@ def handle_record(*, audio_rel: str | list[str], notes_md: str | None = None,
     summary = None
     if text.strip():
         try:
-            progress("summarizing", "Reasoning about the summary",
-                     "The local model is identifying substance, decisions and open questions")
+            progress("summarizing", "Extracting the facts",
+                     "The local model is finding people, numbers, questions and commitments")
             # The one stage a cancel can interrupt MID-CALL: llm.chat_stream reads the
-            # response line by line, so raising from here stops a summary that is already
+            # response line by line, so raising from here stops a call that is already
             # generating instead of waiting out its remaining minutes.
             def activity_fn(kind, chunk):
                 state.check_cancel(job_id)
-                progress("summarizing", "Reasoning about the summary",
+                progress("summarizing", "Extracting the facts",
                          "Live local-model activity", kind=kind, text=chunk)
             activity = activity_fn if on_progress is not None else None
             state.check_cancel(job_id)
             # ⚠ RECORD_MODEL is the resident (llm.py says why). Their notes ride along as
             # context — what they noticed, how they spell things — never as a filter.
             clean_notes, embedded = _extract_note_images(notes_md or "", vault, note_rel=draft_rel)
-            s = summarize.summarize(text, model=llm.RECORD_MODEL,
-                                    num_ctx=llm.RECORD_CTX, think=True,
-                                    on_activity=activity, notes=clean_notes,
-                                    images=embedded or None)
-            # Rendered below, once the card has decided the type: a lecture carries no
-            # "Open questions" (summarize.LECTURE_TYPES). ⚠ render(), NOT s.overview — the
-            # overview is 2-4 sentences and the SUBSTANCE is in the other fields. Writing only
-            # the overview once reduced a 37-minute meeting to two sentences, which reads as a
-            # lazy model when the caller was throwing its work away.
+            s = facts.extract(text, model=llm.RECORD_MODEL,
+                              num_ctx=llm.RECORD_CTX, think=True,
+                              on_activity=activity, notes=clean_notes,
+                              images=embedded or None)
+            # Rendered below, once the card has decided the type: a lecture shows no "Asked"
+            # and no "Open questions" (facts.LECTURE_HIDDEN).
             summary = s
-            progress("summarized", "Summary drafted", "Structured output is ready",
+            progress("summarized", "Facts extracted", "Structured output is ready",
                      metrics={"summary_model": s.stats.get("model"),
                               "summary_seconds": s.stats.get("duration_s"),
                               "summary_output_tokens": s.stats.get("output_tokens"),
                               "summary_decode_tok_s": s.stats.get("decode_tok_s")})
         except state.RecordCancelled:
-            # ⚠ NOT swallowed by the summary's catch-all. A cancel is their instruction, not a
-            # degraded summary, and continuing on to file the note would ignore it.
+            # ⚠ NOT swallowed by the catch-all below. A cancel is their instruction, not a
+            # degraded note, and continuing on to file the note would ignore it.
             raise
-        except Exception as exc:                   # noqa: BLE001 - a summary, never a recording
-            trace.record("record", {"stage": "summarize", "status": "failed",
+        except Exception as exc:                   # noqa: BLE001 - the facts, never a recording
+            trace.record("record", {"stage": "facts", "status": "failed",
                                     "error": str(exc)})
 
     if not title.strip() and text.strip():
@@ -379,7 +375,7 @@ def handle_record(*, audio_rel: str | list[str], notes_md: str | None = None,
         # project already has, so there is one answer to "what is a good title", not two.
         try:
             progress("titling", "Writing the title", "Naming the note from the transcript")
-            # ⚠ RECORD_CTX — it moves with the summarize call above, and the alias exists so
+            # ⚠ RECORD_CTX — it moves with the facts call above, and the alias exists so
             # the recorder's calls cannot drift apart (llm.py says why). A runner is ALREADY
             # LOADED at that size, so a different one buys nothing and costs a second runner:
             # one untitled recording once asked for 32768 -> 8192 -> 32768, two reloads while
@@ -399,9 +395,14 @@ def handle_record(*, audio_rel: str | list[str], notes_md: str | None = None,
     tags = suggest.tag_counts(vault)
     card = suggest.build_card(text, declared_type=declared_type, title=declared_title,
                               notes=notes_md, vault=vault, model=llm.RECORD_MODEL, tags=tags)
-    summary_md = summarize.render(
-        summary, open_questions=card.type_tag not in summarize.LECTURE_TYPES
+    # Each fact's quote is looked for in what the owner said or typed, masked as the model saw
+    # it; one whose quote is not there is written marked.
+    sources = [text, notes_md or ""]
+    summary_md = facts.render(
+        summary, sources, lecture=card.type_tag in facts.LECTURE_TYPES
     ) if summary is not None else ""
+    people = facts.people(summary, sources) if summary is not None else []
+    checked = facts.counts(summary, sources) if summary is not None else {}
 
     # The last chance: past this line the note is on disk and cancelling would mean deleting
     # a written recording, which this never does.
@@ -418,7 +419,7 @@ def handle_record(*, audio_rel: str | list[str], notes_md: str | None = None,
         notes_md=notes_md, summary_md=summary_md,
         topics=card.topics, dest_dir=card.dest_dir, filed_by_slim=True, asr_model=asr_model,
         speakers_by=speakers_by,
-        audio_seconds=audio_seconds, transcribed_at=transcribed_at,
+        audio_seconds=audio_seconds, people=people,
         # Masking off writes no `pii_` key: a note never checked must not say it was.
         pii=pii.frontmatter(counts, reasons) if config.PII_MASK else None, draft_src=draft,
         vault=vault)
@@ -435,6 +436,7 @@ def handle_record(*, audio_rel: str | list[str], notes_md: str | None = None,
     state.index_now(vault, str(r.note.relative_to(vault)))
     trace.record("record", {"note": str(r.note), "dest": card.dest_dir,
                             "type": card.type_tag, "has_summary": bool(summary_md),
+                            "facts": checked,
                             "speakers_by": speakers_by})
     progress("complete", "AI review ready", "The note is filed and ready for approval")
     return {

@@ -25,7 +25,7 @@ from pathlib import Path
 from ..index.chunk import SUMMARY_CLOSE, SUMMARY_OPEN, TRANSCRIPT_MARKER
 from ..config import VAULT
 
-RECORD_PROMPT_VERSION = "record-v2"
+RECORD_PROMPT_VERSION = "facts-v1"
 MEETING_BLOCK_LANGUAGE = "slim-meeting"
 # Where the plugin writes audio while a recording is in progress, and the ONLY directory whose
 # files a server-side path is allowed to consume and unlink. Mirrors STAGING_DIR in
@@ -100,10 +100,14 @@ def _after_summary(body: str) -> str:
 _TRANSCRIPT_LINE = re.compile(rf"(?m)^{re.escape(TRANSCRIPT_MARKER)}[ \t]*\r?$")
 
 
-# The summary's TEXT is group 1: after `## Summary` and its blank lines, up to the line before
-# the closing marker. One pattern for the reader and the splice.
+# The derived section's TEXT is group 1: after its heading and blank lines, up to the line
+# before the closing marker. One pattern for the reader and the splice. The heading is
+# `## Facts`; a note filed before facts carries `## Summary`, and both are read.
+FACTS_HEADING = "## Facts"
 _SUMMARY_RE = re.compile(
-    rf"^<!-- slim:summary[^\n]*-->\n## Summary\n+([\s\S]*?)\n{re.escape(SUMMARY_CLOSE)}", re.M)
+    rf"^<!-- slim:summary[^\n]*-->\n## (?:Facts|Summary)\n+([\s\S]*?)\n{re.escape(SUMMARY_CLOSE)}",
+    re.M)
+_HEADING_RE = re.compile(r"^<!-- slim:summary[^\n]*-->\n(## (?:Facts|Summary))$", re.M)
 
 
 def _transcript_at(scope: str, fm_end: int = 0) -> int:
@@ -155,13 +159,17 @@ def read_review_sections(text: str) -> dict:
 
 
 def replace_review_sections(text: str, *, summary_md: str | None,
-                            notes_md: str | None = None) -> str:
+                            notes_md: str | None = None, as_facts: bool = False) -> str:
     """Replace only the editable review sections of a recorded note.
 
     Frontmatter and the transcript are sliced from the original string and returned unchanged.
     The summary remains inside its derived fence; notes remain unfenced human-authored source.
     ``notes_md=None`` and ``summary_md=None`` each preserve that section exactly, so a caller
     never has to hand a section back just to leave it alone.
+
+    The derived section keeps the heading and opener it has, so an edit to an old note's
+    summary leaves it a summary. ``as_facts`` is for a caller that has just extracted facts:
+    the section becomes `## Facts` under the current prompt version whatever it was.
     """
     block = split_meeting_block(text)
     scope = block.body if block is not None else text
@@ -190,12 +198,14 @@ def replace_review_sections(text: str, *, summary_md: str | None,
         summary_md = summary_md.replace(marker, "")
 
     opener = re.search(r"^<!-- slim:summary[^\n]*-->$", scope[fm_end:transcript_at], re.M)
-    summary_open = opener.group(0) if opener else (
+    had = _HEADING_RE.search(scope[fm_end:transcript_at])
+    summary_open = opener.group(0) if opener and not as_facts else (
         f'{SUMMARY_OPEN} prompt="{RECORD_PROMPT_VERSION}" -->')
+    heading = had.group(1) if had and not as_facts else FACTS_HEADING
 
     body = ""
     if summary_md.strip():
-        body += f"\n\n{summary_open}\n## Summary\n\n{summary_md.strip()}\n{SUMMARY_CLOSE}"
+        body += f"\n\n{summary_open}\n{heading}\n\n{summary_md.strip()}\n{SUMMARY_CLOSE}"
     if notes_md.strip():
         body += f"\n\n## Notes\n\n{notes_md}"
     # `scope[transcript_at:]` begins at the newline before ## Transcript. It is the raw source
@@ -539,8 +549,8 @@ def render_note(*, title: str, when: datetime, type_tag: str, transcript: str,
                 filed_by_slim: bool, audio_sha256: str | list[str] = "", asr_model: str = "",
                 speakers_by: str = "",
                 audio_seconds: float | None = None,
-                transcribed_at: datetime | None = None,
-                pii: dict[str, object] | None = None) -> str:
+                pii: dict[str, object] | None = None,
+                people: list[str] | tuple[str, ...] = ()) -> str:
     """One recording's frontmatter.
 
     ⚠ THE KEY ORDER MATCHES inbox's `_render_note`. Two lanes write recordings, and when they
@@ -561,13 +571,15 @@ def render_note(*, title: str, when: datetime, type_tag: str, transcript: str,
           # difference between the two lanes that they noticed.
           f"tags: [{type_tag}]",
           f"topics: {_yaml_list(topics)}"]
+    if people:
+        # The names the facts check found in the transcript; the index keeps them so the
+        # copilot can list the recordings a person is in.
+        fm.append(f"people: {_yaml_list(list(people))}")
     fm += ["origin: recorded", "review_status: pending"]
     if asr_model:
         # Omitted rather than faked when transcription failed: an `asr_model` on a note with
-        # no transcript would say a model produced the silence. `asr_selected: false` records
-        # that these words came from an unvalidated default, so a future re-transcription
-        # knows which notes to revisit.
-        fm += ["source: local-asr", f"asr_model: {asr_model}", "asr_selected: false"]
+        # no transcript would say a model produced the silence.
+        fm += ["source: local-asr", f"asr_model: {asr_model}"]
     if speakers_by:
         # Provenance like `tagged_by`: which layer decided who spoke. "channels" is the
         # capture itself — microphone against system audio — not a model's opinion.
@@ -586,8 +598,6 @@ def render_note(*, title: str, when: datetime, type_tag: str, transcript: str,
     if audio_seconds is not None:
         fm.append(f"audio_seconds: {audio_seconds:.1f}")
     fm.append(f"recorded_at: {when.isoformat(timespec='seconds')}")
-    if transcribed_at is not None:
-        fm.append(f"transcribed_at: {transcribed_at.isoformat(timespec='seconds')}")
     if filed_by_slim:
         # Provenance, not decoration: absence means THEY declared it.
         fm.append("filed_by: slim")
@@ -596,7 +606,7 @@ def render_note(*, title: str, when: datetime, type_tag: str, transcript: str,
     managed: list[str] = []
     if summary_md.strip():
         managed += [f"{SUMMARY_OPEN} prompt=\"{RECORD_PROMPT_VERSION}\" -->",
-                    "## Summary", "", summary_md.strip(), SUMMARY_CLOSE, ""]
+                    FACTS_HEADING, "", summary_md.strip(), SUMMARY_CLOSE, ""]
     if notes_md.strip():
         # The draft is THEIR source text. Keep it byte-for-byte inside the Notes section — in
         # particular trailing spaces (Markdown hard breaks) and image embeds are meaningful.
@@ -611,8 +621,8 @@ def write_recording(*, audio_src: Path | list[Path], title: str, when: datetime,
                     topics: list[str], dest_dir: str, filed_by_slim: bool = True,
                     asr_model: str = "", speakers_by: str = "",
                     audio_seconds: float | None = None,
-                    transcribed_at: datetime | None = None,
                     pii: dict[str, object] | None = None,
+                    people: list[str] | tuple[str, ...] = (),
                     draft_src: Path | None = None,
                     vault: Path = VAULT) -> Recorded:
     from ..vault import notefile
@@ -638,7 +648,7 @@ def write_recording(*, audio_src: Path | list[Path], title: str, when: datetime,
                        filed_by_slim=filed_by_slim,
                        audio_sha256=digests if len(digests) > 1 else digest,
                        asr_model=asr_model, speakers_by=speakers_by, audio_seconds=audio_seconds,
-                       transcribed_at=transcribed_at, pii=pii)
+                       pii=pii, people=people)
 
     name = f"{notefile.local_date(when)}--{notefile.slug(title)}--{digest[:8]}.md"
     note = vault / dest_dir / name

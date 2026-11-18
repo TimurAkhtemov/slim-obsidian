@@ -106,14 +106,14 @@ def test_cancelling_a_job_stops_the_pass_and_writes_nothing(tmp_path, monkeypatc
     recording exactly as it was — ⚠ NOTHING WRITTEN, NOTHING DELETED — because the draft note
     and the staged audio are the only copies of what they said."""
     from slim.recorder import pipeline, state
-    from slim.capture import summarize, transcribe
+    from slim.capture import facts, transcribe
     monkeypatch.setattr(transcribe, "transcribe", lambda p, model=None: transcribe.Transcript(
         text="forty minutes of lecture", model="fake", audio_seconds=2400.0, wall_seconds=30.0))
 
     def cancel_midway(*a, **k):
         state.request_cancel("job-1")
-        return summarize.Summary(overview="never used")
-    monkeypatch.setattr(summarize, "summarize", cancel_midway)
+        return facts.Facts(other=["never used"])
+    monkeypatch.setattr(facts, "extract", cancel_midway)
 
     audio = _staged(tmp_path)
     draft = _draft(tmp_path)

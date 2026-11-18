@@ -193,7 +193,7 @@ def build_card(transcript: str, *, declared_type: str = "", title: str = "",
                                           f"Transcript:\n{transcript[:12000]}")}],
             _SCHEMA,
             model=model or llm.RECORD_MODEL,
-            num_ctx=llm.RECORD_CTX,      # ⚠ moves with handle_record's summarize (recorder.pipeline)
+            num_ctx=llm.RECORD_CTX,      # ⚠ moves with handle_record's facts call (recorder.pipeline)
             num_predict=NUM_PREDICT,
             temperature=0.0,      # structured work: determinism IS correctness
             think=False,          # the summary pass thinks; this classification does not

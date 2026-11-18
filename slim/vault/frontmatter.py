@@ -44,7 +44,7 @@ def body_after_frontmatter(text: str) -> str:
 # end. Every key `recorder.note.render_note` writes appears here, in this order, enforced by
 # `tests/vault/test_frontmatter.py::test_record_renders_a_subsequence_of_the_canonical_order`.
 FRONTMATTER_ORDER = (
-    "title", "date", "type", "tags", "subject_by", "topics",
+    "title", "date", "type", "tags", "subject_by", "topics", "people",
     "origin", "review_status", "source", "asr_model", "asr_selected", "speakers_by",
     "pii_masked", "pii_by", "pii_partial", "audio",
     "audio_sha256", "audio_seconds", "recorded_at", "transcribed_at", "routed_by",

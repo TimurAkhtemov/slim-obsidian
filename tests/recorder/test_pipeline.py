@@ -205,12 +205,12 @@ def test_a_fresh_card_counts_the_filed_note_in_its_folder_but_not_its_topics(tmp
     topic only this recording uses still shows as new."""
     from slim import llm
     from slim.recorder import pipeline
-    from slim.capture import summarize, transcribe
+    from slim.capture import facts, transcribe
 
     (tmp_path / "Notes" / "school").mkdir(parents=True)
     monkeypatch.setattr(transcribe, "transcribe", lambda p, model=None: transcribe.Transcript(
         text="the kernel trick", model="fake", audio_seconds=10.0, wall_seconds=1.0))
-    monkeypatch.setattr(summarize, "summarize", lambda *a, **k: summarize.Summary(overview="s"))
+    monkeypatch.setattr(facts, "extract", lambda *a, **k: facts.Facts(other=["s"]))
     monkeypatch.setattr(llm, "chat_json", lambda *a, **k: (
         {"dest_dir": "Notes/school", "confident_depth": 1, "type_tag": "lecture", "topics": ["svm"]}, {}))
 
@@ -241,15 +241,15 @@ def test_the_summary_pass_thinks(tmp_path, monkeypatch):
     """The one ratified exception to think=False. If this regresses, invention doubles in the
     text they read and trusts, silently."""
     from slim.recorder import pipeline
-    from slim.capture import summarize
+    from slim.capture import facts
     _fakes(monkeypatch)
     seen = {}
-    real = summarize.Summary
+    real = facts.Facts
 
     def spy(*a, **k):
         seen.update(k)
         return real(overview="s")
-    monkeypatch.setattr(summarize, "summarize", spy)
+    monkeypatch.setattr(facts, "extract", spy)
     pipeline.handle_record(audio_rel=_staged(tmp_path), notes_md="", declared_type="lecture",
                            title="T", when=NOW, vault=tmp_path)
     assert seen.get("think") is True
@@ -257,21 +257,21 @@ def test_the_summary_pass_thinks(tmp_path, monkeypatch):
 
 def test_record_progress_reports_real_pipeline_and_model_activity(tmp_path, monkeypatch):
     from slim.recorder import pipeline
-    from slim.capture import summarize
+    from slim.capture import facts
 
     _fakes(monkeypatch)
     events = []
 
     def streaming_summary(*args, on_activity=None, **kwargs):
         on_activity("thinking", "identify the decision")
-        on_activity("draft", '{"overview":"kernel trick"}')
-        return summarize.Summary(
-            overview="Kernel trick",
+        on_activity("draft", '{"terms":"kernel trick"}')
+        return facts.Facts(
+            other=["Kernel trick"],
             stats={"model": "fake", "duration_s": 2.5,
                    "output_tokens": 20, "decode_tok_s": 10},
         )
 
-    monkeypatch.setattr(summarize, "summarize", streaming_summary)
+    monkeypatch.setattr(facts, "extract", streaming_summary)
     pipeline.handle_record(audio_rel=_staged(tmp_path), notes_md="", declared_type="lecture",
                            title="SVMs", when=NOW, vault=tmp_path,
                            on_progress=lambda **event: events.append(event), )
@@ -385,21 +385,19 @@ def test_a_vault_reached_through_a_symlink_still_reports_relative_paths(tmp_path
     assert not Path(moved["note"]).is_absolute()
 
 
-def test_the_note_gets_the_whole_summary_not_just_the_overview(tmp_path, monkeypatch):
-    """⚠ Found by an end-to-end run, not by review. handle_record wrote only `s.overview`, so
-    key points, decisions, action items and open questions were generated and then thrown away.
-    It read as the model being lazy when the caller was discarding its work."""
+def test_the_note_gets_every_field_the_model_filled(tmp_path, monkeypatch):
+    """⚠ Found by an end-to-end run, not by review: handle_record once wrote one field of the
+    model's answer and threw the rest away, which read as the model being lazy."""
     from slim.recorder import pipeline
-    from slim.capture import summarize, transcribe
+    from slim.capture import facts, transcribe
     from slim.recorder import suggest
     monkeypatch.setattr(transcribe, "transcribe", lambda p, model=None: transcribe.Transcript(
         text="we discussed the export", model="fake", audio_seconds=9.0, wall_seconds=1.0))
-    monkeypatch.setattr(summarize, "summarize", lambda *a, **k: summarize.Summary(
-        overview="A short review.",
-        key_points=[{"topic": "Refresh cadence",
-                     "points": ["Tableau extracts refresh hourly, too slow for the monthly report"]}],
-        action_items=[{"task": "Send the tables"}],
-        open_questions=["How leadership is classified"]))
+    monkeypatch.setattr(facts, "extract", lambda *a, **k: facts.Facts(
+        numbers=[{"what": "Extract refresh", "value": "hourly", "quote": "we discussed the export"}],
+        commitments=[{"task": "Send the tables", "quote": "send the tables"}],
+        open_questions=[{"text": "How leadership is classified", "quote": "the export"}],
+        other=["A short review."]))
     monkeypatch.setattr(suggest, "build_card", lambda *a, **k: suggest.Card(
         dest_dir="Notes/work", confident_depth=1, candidates=[], type_tag="meeting-note",
         topics=[]))
@@ -408,11 +406,12 @@ def test_the_note_gets_the_whole_summary_not_just_the_overview(tmp_path, monkeyp
                                  declared_type="meeting-note", title="T", when=NOW,
                                  vault=tmp_path)
     body = (tmp_path / out["note"]).read_text(encoding="utf-8")
-    assert "## Key points" in body
-    assert "Tableau extracts refresh hourly" in body
-    assert "## Action items" in body
-    assert "## Open questions" in body
-    assert "## Decisions" not in body        # empty stays omitted — restraint still holds
+    assert '<!-- slim:summary prompt="facts-v1" -->\n## Facts\n' in body
+    assert "### Numbers\n- Extract refresh: hourly <!--q we discussed the export -->" in body
+    # Its quote is nowhere in the transcript, so it is kept and marked.
+    assert "### Owed\n- Send the tables *(unconfirmed)* <!--q send the tables -->" in body
+    assert "### Open questions" in body and "### Other\n- A short review." in body
+    assert "### Decisions" not in body        # empty stays omitted — restraint still holds
 
 
 # --- titles ------------------------------------------------------------------------------
@@ -636,13 +635,13 @@ def test_summary_title_and_card_all_use_the_resident_model(tmp_path, monkeypatch
     resident's one context size, or one recording spawns two runners."""
     from slim import llm
     from slim.recorder import pipeline
-    from slim.capture import enrich, summarize, transcribe
+    from slim.capture import enrich, facts, transcribe
     from slim.recorder import suggest
     seen = {}
     monkeypatch.setattr(transcribe, "transcribe", lambda p, model=None: transcribe.Transcript(
         text="the kernel trick", model="fake", audio_seconds=9.0, wall_seconds=1.0))
-    monkeypatch.setattr(summarize, "summarize", lambda *a, **k: (
-        seen.update({"summarize": k}), summarize.Summary(overview="s"))[1])
+    monkeypatch.setattr(facts, "extract", lambda *a, **k: (
+        seen.update({"summarize": k}), facts.Facts(other=["s"]))[1])
     monkeypatch.setattr(enrich, "enrich", lambda *a, **k: (
         seen.update({"enrich": k}), ({"title": "Kernel methods", "type_tag": "lecture",
                                       "topics": [], "project": ""}, {}))[1])
@@ -663,11 +662,11 @@ def test_summary_title_and_card_all_use_the_resident_model(tmp_path, monkeypatch
 def test_their_notes_reach_the_summarizer(tmp_path, monkeypatch):
     """They tell it what they noticed and how they name things. The transcript stays the source."""
     from slim.recorder import pipeline
-    from slim.capture import summarize
+    from slim.capture import facts
     seen = {}
     _fakes(monkeypatch)
-    monkeypatch.setattr(summarize, "summarize", lambda *a, **k: (
-        seen.update(k), summarize.Summary(overview="s"))[1])
+    monkeypatch.setattr(facts, "extract", lambda *a, **k: (
+        seen.update(k), facts.Facts(other=["s"]))[1])
     pipeline.handle_record(audio_rel=_staged(tmp_path), notes_md="- dual form\n- RBF case",
                            declared_type="lecture", title="T", when=NOW, vault=tmp_path)
     assert seen["notes"] == "- dual form\n- RBF case"
@@ -679,16 +678,17 @@ def test_a_lecture_carries_no_open_questions_section(tmp_path, monkeypatch):
     Rendered under "Open questions" they read as the owner's confusions (2026-08-26, NLP lecture).
     A meeting's unresolved question is real information and stays."""
     from slim.recorder import pipeline
-    from slim.capture import summarize, transcribe
+    from slim.capture import facts, transcribe
     from slim.recorder import suggest
     monkeypatch.setattr(transcribe, "transcribe", lambda p, model=None: transcribe.Transcript(
         text="does a three year old know english", model="fake", audio_seconds=9.0,
         wall_seconds=1.0))
-    monkeypatch.setattr(summarize, "summarize", lambda *a, **k: summarize.Summary(
-        overview="A lecture.",
-        key_points=[{"topic": "Planned languages",
-                     "points": ["Non-natural languages are planned"]}],
-        open_questions=["Does a three-year-old know English?"]))
+    monkeypatch.setattr(facts, "extract", lambda *a, **k: facts.Facts(
+        terms=[{"term": "Planned language", "definition": "a non-natural language",
+                "quote": "screenshot"}],
+        asked=[{"question": "Who knows English?", "quote": "know english"}],
+        open_questions=[{"text": "Does a three-year-old know English?",
+                         "quote": "does a three year old know english"}]))
     monkeypatch.setattr(suggest, "build_card", lambda *a, **k: suggest.Card(
         dest_dir="Notes/school", confident_depth=1, candidates=[], type_tag="lecture",
         topics=[]))
@@ -696,8 +696,8 @@ def test_a_lecture_carries_no_open_questions_section(tmp_path, monkeypatch):
                                  declared_type="lecture", title="T", when=NOW,
                                  vault=tmp_path)
     body = (tmp_path / out["note"]).read_text(encoding="utf-8")
-    assert "## Key points" in body
-    assert "## Open questions" not in body
+    assert "### Terms" in body
+    assert "### Open questions" not in body and "### Asked" not in body
     assert "three-year-old" not in body
 
 
@@ -806,13 +806,13 @@ SSN_TOKENS = [("my", 0.0, 0.3), (" ssn", 0.3, 0.6), (" is", 0.6, 0.8), (" 219-09
 
 
 def test_models_never_see_the_raw_value(tmp_path, monkeypatch):
-    from slim.capture import enrich, summarize
+    from slim.capture import enrich, facts
     from slim.recorder import pipeline, suggest
     from slim.vault.frontmatter import parse_frontmatter
     _fakes(monkeypatch, transcript=SSN_TEXT, tokens=SSN_TOKENS)
     seen = []
-    monkeypatch.setattr(summarize, "summarize", lambda text, *a, **k: (
-        seen.append(text), summarize.Summary(overview="s"))[1])
+    monkeypatch.setattr(facts, "extract", lambda text, *a, **k: (
+        seen.append(text), facts.Facts(other=["s"]))[1])
     monkeypatch.setattr(enrich, "enrich", lambda text, *a, **k: (
         seen.append(text), ({"title": "Named"}, {}))[1])
     monkeypatch.setattr(suggest, "build_card", lambda text, *a, **k: (
@@ -870,14 +870,14 @@ def test_secret_spans_silenced_before_archive(tmp_path, monkeypatch):
 
 
 def test_cancel_before_save_leaves_audio_untouched(tmp_path, monkeypatch):
-    from slim.capture import audio, summarize
+    from slim.capture import audio, facts
     from slim.recorder import pipeline, state
     _fakes(monkeypatch, transcript=SSN_TEXT, tokens=SSN_TOKENS)
 
     def cancel_during(*a, **k):
         state.request_cancel("job-pii")
-        return summarize.Summary(overview="s")
-    monkeypatch.setattr(summarize, "summarize", cancel_during)
+        return facts.Facts(other=["s"])
+    monkeypatch.setattr(facts, "extract", cancel_during)
     monkeypatch.setattr(audio, "silence", lambda *a, **k: pytest.fail("silenced after a cancel"))
     staged = _staged(tmp_path)
     state.progress_start("job-pii")
@@ -1324,11 +1324,11 @@ def _crashing_masker(monkeypatch):
 
 def test_a_masker_crash_refuses_filing_and_keeps_audio_staged(tmp_path, monkeypatch):
     from slim import trace
-    from slim.capture import enrich, summarize
+    from slim.capture import enrich, facts
     from slim.recorder import pipeline, suggest
     _fakes(monkeypatch, transcript=SSN_TEXT, tokens=SSN_TOKENS)
     _crashing_masker(monkeypatch)
-    for mod, name in ((summarize, "summarize"), (enrich, "enrich"), (suggest, "build_card")):
+    for mod, name in ((facts, "extract"), (enrich, "enrich"), (suggest, "build_card")):
         monkeypatch.setattr(mod, name, lambda *a, **k: pytest.fail("a model read the transcript"))
     staged = _staged(tmp_path)
     with pytest.raises(ValueError) as err:
@@ -1421,3 +1421,42 @@ def test_a_cancel_between_segments_stops_the_masking(tmp_path, monkeypatch):
         pipeline._mask_segments([{"text": "one"}, {"text": "two"}], model=False,
                                 should_stop=lambda: state.check_cancel("job-seg"))
     assert seen == ["one"]
+
+
+# --- facts: checked against what was said and typed -----------------------------------------
+
+def _recruiter_call():
+    from slim.capture import facts
+    return facts.Facts(
+        people=[{"name": "Dana Reyes", "role": "recruiter", "quote": "this is dana reyes"},
+                {"name": "Sam Ito", "quote": "our director sam ito will join"}],
+        numbers=[{"what": "Onsite", "value": "Austin", "quote": "onsite is in austin"}])
+
+
+def test_record_files_checked_facts_and_people(tmp_path, monkeypatch):
+    from slim.recorder import pipeline
+    _fakes(monkeypatch, transcript="Hi, this is Dana Reyes.", extracted=_recruiter_call())
+    traced = []
+    monkeypatch.setattr(pipeline.trace, "record", lambda kind, data: traced.append(data))
+    out = pipeline.handle_record(audio_rel=_staged(tmp_path), notes_md="",
+                                 declared_type="meeting-note", title="T", when=NOW,
+                                 vault=tmp_path)
+    text = (tmp_path / out["note"]).read_text(encoding="utf-8")
+    assert "- Dana Reyes — recruiter <!--q this is dana reyes -->" in text
+    assert "- Sam Ito *(unconfirmed)*" in text and "- Onsite: Austin *(unconfirmed)*" in text
+    assert "\npeople: [Dana Reyes]\n" in text
+    assert "asr_selected" not in text and "transcribed_at" not in text
+    assert out["summary"].startswith("### People")
+    filed = next(d for d in traced if "has_summary" in d)
+    assert filed["facts"] == {"facts": 3, "confirmed": 1, "near": 0, "screenshot": 0,
+                              "unconfirmed": 2}
+
+
+def test_owner_notes_confirm_a_fact(tmp_path, monkeypatch):
+    from slim.recorder import pipeline
+    _fakes(monkeypatch, transcript="Hi, this is Dana Reyes.", extracted=_recruiter_call())
+    out = pipeline.handle_record(audio_rel=_staged(tmp_path), notes_md="Onsite is in Austin",
+                                 declared_type="meeting-note", title="T", when=NOW,
+                                 vault=tmp_path)
+    text = (tmp_path / out["note"]).read_text(encoding="utf-8")
+    assert "- Onsite: Austin <!--q onsite is in austin -->" in text

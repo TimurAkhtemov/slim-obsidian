@@ -375,7 +375,8 @@ def drop_sections(facts_md: str, names: tuple[str, ...]) -> str:
     out, skipping = [], False
     for ln in facts_md.split("\n"):
         if ln.startswith("#"):
-            skipping = ln.startswith("### ") and ln[4:].strip() in names
+            # `## ` too: a summary from before facts carried its sections one level up.
+            skipping = ln.startswith(("### ", "## ")) and ln.lstrip("#").strip() in names
         if not skipping:
             out.append(ln)
     return "\n".join(out).strip()

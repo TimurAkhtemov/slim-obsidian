@@ -103,7 +103,7 @@ MODEL = "qwen3.6:35b"
 # weights dominate and the window is nearly free — none of which transfers to a dense model.
 RESIDENT_CTX = 262144
 
-# THE RECORDING PATH. All three calls a recording makes — `summarize`, `enrich`'s title and
+# THE RECORDING PATH. All three calls a recording makes — `facts.extract`, `enrich`'s title and
 # `suggest.build_card` — run here, on the resident's window.
 #
 # ⚠ AN ALIAS, NOT A NUMBER. Two constants that must be equal will drift; one that is defined

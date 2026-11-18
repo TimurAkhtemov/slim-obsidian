@@ -278,14 +278,14 @@ def test_the_type_is_also_an_obsidian_tag(tmp_path):
 
 def test_asr_provenance_is_written_when_it_is_known(tmp_path):
     r = _write(tmp_path, asr_model="mlx-community/parakeet-tdt-0.6b-v3",
-               audio_seconds=173.42, transcribed_at=NOW)
+               audio_seconds=173.42)
     fm, _ = parse_frontmatter(r.note.read_text(encoding="utf-8"))
     assert fm.get("asr_model") == "mlx-community/parakeet-tdt-0.6b-v3"
     assert fm.get("source") == "local-asr"
-    assert str(fm.get("asr_selected")).lower() == "false"
     assert str(fm.get("audio_seconds")) == "173.4"
     assert fm.get("audio_sha256") == r.digest
-    assert str(fm.get("transcribed_at")).startswith("2026-08-04T14:30:00")
+    # Read by no code, so no longer written.
+    assert "asr_selected" not in fm and "transcribed_at" not in fm
 
 
 def test_no_asr_fields_when_transcription_failed(tmp_path):
@@ -301,12 +301,12 @@ def test_no_asr_fields_when_transcription_failed(tmp_path):
 def test_shared_key_order_matches_the_memo_lane_before_recorder_workflow_state(tmp_path):
     """Nothing PARSES key order; they read it. Shared fields stay in memo order; the plugin's
     explicit review state sits beside provenance because Voice Memos have no review card."""
-    r = _write(tmp_path, asr_model="parakeet", audio_seconds=12.0, transcribed_at=NOW)
+    r = _write(tmp_path, asr_model="parakeet", audio_seconds=12.0, people=["Dana Reyes"])
     lines = r.note.read_text(encoding="utf-8").split("---")[1].strip().splitlines()
     keys = [line.split(":", 1)[0] for line in lines]
-    assert keys == ["title", "date", "type", "tags", "topics",
-                    "origin", "review_status", "source", "asr_model", "asr_selected", "audio",
-                    "audio_sha256", "audio_seconds", "recorded_at", "transcribed_at",
+    assert keys == ["title", "date", "type", "tags", "topics", "people",
+                    "origin", "review_status", "source", "asr_model", "audio",
+                    "audio_sha256", "audio_seconds", "recorded_at",
                     "filed_by"]
 
 
@@ -653,3 +653,61 @@ def test_a_note_whose_only_heading_merely_starts_like_the_marker_has_no_transcri
         note_writer.append_transcript(text, "more")
     with pytest.raises(ValueError, match="no transcript"):
         note_writer.replace_review_sections(text, summary_md="s")
+
+
+# --- facts: the derived section's heading, and notes filed before it ------------------------
+
+def _render(**kw):
+    args = dict(title="Recruiter call", when=NOW, type_tag="meeting-note",
+                transcript="This is Dana Reyes.", notes_md="", summary_md="### Other\n- x",
+                topics=["jobs"], audio_rel="Attachments/a.webm", filed_by_slim=True)
+    args.update(kw)
+    return note_writer.render_note(**args)
+
+
+OLD_NOTE = _render().replace('prompt="facts-v1"', 'prompt="record-v2"').replace(
+    "## Facts\n\n### Other\n- x", "## Summary\n\nAn old overview.")
+
+
+def test_new_recording_writes_facts_heading_and_people():
+    from slim.capture import facts
+    text = _render(summary_md="### People\n- Dana Reyes <!--q dana reyes -->",
+                   people=["Dana Reyes", "Sam, Ito"], asr_model="parakeet")
+    assert '<!-- slim:summary prompt="facts-v1" -->\n## Facts\n' in text
+    assert "\ntopics: [jobs]\npeople: [Dana Reyes, Sam Ito]\n" in text
+    assert "asr_selected" not in text and "transcribed_at" not in text
+    assert note_writer.RECORD_PROMPT_VERSION == facts.PROMPT_VERSION
+    assert "people:" not in _render()
+
+
+def test_old_summary_note_still_reads_and_keeps_its_heading():
+    assert "## Summary\n\nAn old overview." in OLD_NOTE
+    assert note_writer.read_review_sections(OLD_NOTE)["summary"] == "An old overview."
+    edited = note_writer.replace_review_sections(OLD_NOTE, summary_md="edited")
+    assert '<!-- slim:summary prompt="record-v2" -->\n## Summary\n\nedited\n' in edited
+
+
+def test_facts_note_round_trips_through_replace():
+    new = _render()
+    assert note_writer.read_review_sections(new)["summary"] == "### Other\n- x"
+    out = note_writer.replace_review_sections(new, summary_md="### Other\n- y")
+    assert "## Facts\n\n### Other\n- y" in out and "## Summary" not in out
+
+
+def test_extracted_facts_replace_an_old_summary_and_its_prompt_version():
+    out = note_writer.replace_review_sections(OLD_NOTE, summary_md="### Other\n- y", as_facts=True)
+    assert '<!-- slim:summary prompt="facts-v1" -->\n## Facts\n\n### Other\n- y\n' in out
+    assert "record-v2" not in out and "An old overview." not in out
+
+
+def test_a_note_with_no_derived_section_gains_facts():
+    bare = _render(summary_md="")
+    out = note_writer.replace_review_sections(bare, summary_md="### Other\n- y")
+    assert '<!-- slim:summary prompt="facts-v1" -->\n## Facts\n' in out
+
+
+def test_the_facts_section_is_where_masking_looks():
+    """`slim mask` splices the derived section by this span, whichever heading it has."""
+    for text in (_render(), OLD_NOTE):
+        [(a, b)] = note_writer.summary_spans(text)
+        assert text[a:b] in ("### Other\n- x", "An old overview.")

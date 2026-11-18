@@ -174,26 +174,31 @@ def test_retrying_the_summary_rewrites_only_the_summary(tmp_path, monkeypatch):
     """Notion's Retry summary, and their reason for wanting it: iterate on the summarizer
     without re-recording a lecture."""
     from slim.recorder import review
-    from slim.capture import summarize
+    from slim.capture import facts
     r = _existing(tmp_path, monkeypatch)
     seen = {}
 
     def fake_sum(transcript, **kw):
         seen.update(transcript=transcript, **kw)
-        return summarize.Summary(overview="A better summary.",
-                                 key_points=[{"topic": "Kernels", "points": ["The dual form."]}])
-    monkeypatch.setattr(summarize, "summarize", fake_sum)
+        return facts.Facts(other=["A better summary."],
+                           people=[{"name": "Dana Reyes", "quote": "verbatim words"}],
+                           terms=[{"term": "Kernels", "definition": "The dual form.",
+                                   "quote": "verbatim words"}])
+    monkeypatch.setattr(facts, "extract", fake_sum)
 
     out = review.handle_record_summary(note=str(r.note.relative_to(tmp_path)),
                                        instructions="organise by concept", vault=tmp_path)
 
     after = r.note.read_text(encoding="utf-8")
-    assert "A better summary." in after and "### Kernels" in after
+    assert "A better summary." in after and "### Terms\n- Kernels: The dual form." in after
+    # A note filed with a summary becomes a facts note, and the names found go to `people`.
+    assert "## Facts" in after and "## Summary" not in after
+    assert 'prompt="facts-v1"' in after and "\npeople: [Dana Reyes]\n" in after
     assert "verbatim words" in after                     # the raw record survives a retry
     assert seen["transcript"].strip() == "verbatim words"
     assert seen["instructions"] == "organise by concept"
     assert seen["think"] is True                         # the recorder's ratified setting
-    assert out["summary"].startswith("A better summary.")
+    assert out["summary"].endswith("### Other\n- A better summary.")
 
 
 def test_a_failed_retry_keeps_the_summary_it_has(tmp_path, monkeypatch):
@@ -201,10 +206,10 @@ def test_a_failed_retry_keeps_the_summary_it_has(tmp_path, monkeypatch):
     losing what it exists to keep is the recorder's worst failure, and a retry that blanks a
     good summary because the model died is the same shape. Refuse; do not write."""
     from slim.recorder import review
-    from slim.capture import summarize
+    from slim.capture import facts
     r = _existing(tmp_path, monkeypatch)
-    monkeypatch.setattr(summarize, "summarize",
-                        lambda *a, **k: summarize.Summary(valid=False, error="ctx_saturated"))
+    monkeypatch.setattr(facts, "extract",
+                        lambda *a, **k: facts.Facts(valid=False, error="ctx_saturated"))
     with pytest.raises(ValueError, match="ctx_saturated"):
         review.handle_record_summary(note=str(r.note.relative_to(tmp_path)), vault=tmp_path)
     assert "\ns\n" in r.note.read_text(encoding="utf-8").replace("\r\n", "\n")
@@ -215,13 +220,15 @@ def test_a_retry_on_a_lecture_still_drops_open_questions(tmp_path, monkeypatch):
     to reach it — a rhetorical question the lecturer asked and answered reads, under an 'Open
     questions' heading, as one of THEIR confusions."""
     from slim.recorder import review
-    from slim.capture import summarize
+    from slim.capture import facts
     r = _existing(tmp_path, monkeypatch)          # written with type_tag="lecture"
-    monkeypatch.setattr(summarize, "summarize", lambda *a, **k: summarize.Summary(
-        overview="o", key_points=[{"topic": "T", "points": ["p"]}],
-        open_questions=["Does a dictionary know English?"]))
+    monkeypatch.setattr(facts, "extract", lambda *a, **k: facts.Facts(
+        other=["o"], asked=[{"question": "What is a kernel?", "quote": "verbatim words"}],
+        open_questions=[{"text": "Does a dictionary know English?", "quote": "verbatim words"}]))
     review.handle_record_summary(note=str(r.note.relative_to(tmp_path)), vault=tmp_path)
-    assert "## Open questions" not in r.note.read_text(encoding="utf-8")
+    after = r.note.read_text(encoding="utf-8")
+    assert "### Other\n- o" in after
+    assert "Open questions" not in after and "### Asked" not in after
 
 
 def test_correcting_the_type_to_a_lecture_drops_its_open_questions(tmp_path, monkeypatch):
@@ -263,7 +270,7 @@ def test_a_retry_does_not_clobber_notes_saved_while_it_ran(tmp_path, monkeypatch
     entry and writing that same text back at exit reverts anything they typed in between —
     silently, and only sometimes, which is the worst shape a bug can have."""
     from slim.recorder import review
-    from slim.capture import summarize
+    from slim.capture import facts
     r = _existing(tmp_path, monkeypatch)
     note_rel = str(r.note.relative_to(tmp_path))
 
@@ -271,8 +278,8 @@ def test_a_retry_does_not_clobber_notes_saved_while_it_ran(tmp_path, monkeypatch
         # what the blur-autosave does while the model is thinking
         review.handle_record_notes(note=note_rel, notes_md="- typed while it ran",
                                    vault=tmp_path)
-        return summarize.Summary(overview="A new summary.")
-    monkeypatch.setattr(summarize, "summarize", slow_summary)
+        return facts.Facts(other=["A new summary."])
+    monkeypatch.setattr(facts, "extract", slow_summary)
 
     review.handle_record_summary(note=note_rel, vault=tmp_path)
     body = r.note.read_text(encoding="utf-8")
@@ -285,7 +292,7 @@ def test_a_retry_never_resurrects_a_note_that_moved(tmp_path, monkeypatch):
     the old path would put a second, stale copy of the recording back into the vault — and
     index it."""
     from slim.recorder import review
-    from slim.capture import summarize
+    from slim.capture import facts
     r = _existing(tmp_path, monkeypatch)
     note_rel = str(r.note.relative_to(tmp_path))
 
@@ -293,8 +300,8 @@ def test_a_retry_never_resurrects_a_note_that_moved(tmp_path, monkeypatch):
         review.handle_record_apply(note=note_rel, dest_dir="Notes/work",
                                    type_tag="meeting-note", topics=[], summary_md="s",
                                    vault=tmp_path)
-        return summarize.Summary(overview="A new summary.")
-    monkeypatch.setattr(summarize, "summarize", moves_it)
+        return facts.Facts(other=["A new summary."])
+    monkeypatch.setattr(facts, "extract", moves_it)
 
     with pytest.raises(FileNotFoundError):
         review.handle_record_summary(note=note_rel, vault=tmp_path)
@@ -323,10 +330,10 @@ def test_an_empty_but_valid_summary_never_deletes_the_one_that_is_there(tmp_path
     `replace_review_sections` writes as "no summary" — deleting the fence and its contents.
     "A failed retry keeps the summary it has" has to cover the model returning nothing."""
     from slim.recorder import review
-    from slim.capture import summarize
+    from slim.capture import facts
     r = _existing(tmp_path, monkeypatch)
-    monkeypatch.setattr(summarize, "summarize", lambda *a, **k: summarize.Summary())
-    with pytest.raises(ValueError, match="empty"):
+    monkeypatch.setattr(facts, "extract", lambda *a, **k: facts.Facts())
+    with pytest.raises(ValueError, match="untouched"):
         review.handle_record_summary(note=str(r.note.relative_to(tmp_path)), vault=tmp_path)
     assert "\ns\n" in r.note.read_text(encoding="utf-8").replace("\r\n", "\n")
 
@@ -349,3 +356,45 @@ def test_forgetting_a_deleted_recording_sweeps_it_out_of_the_index(tmp_path, mon
     r.note.unlink()
     assert review.handle_record_forget(note=rel, vault=tmp_path) == {"note": rel}
     assert swept == [tmp_path]
+
+
+# --- facts ------------------------------------------------------------------------------
+
+def test_apply_as_lecture_drops_asked_and_open_questions(tmp_path, monkeypatch):
+    from slim.recorder import review
+    r = _existing(tmp_path, monkeypatch)
+    md = ("### Asked\n- What is a kernel? <!--q what is a kernel -->\n\n"
+          "### Terms\n- Kernel: a similarity <!--q a similarity -->\n\n"
+          "### Open questions\n- Why? <!--q why -->")
+    review.handle_record_apply(note=str(r.note.relative_to(tmp_path)),
+                               dest_dir="Notes/school", type_tag="lecture", topics=[],
+                               summary_md=md, vault=tmp_path)
+    after = (tmp_path / "Notes/school" / r.note.name).read_text(encoding="utf-8")
+    assert "### Terms\n- Kernel: a similarity" in after
+    assert "### Asked" not in after and "### Open questions" not in after
+
+
+def test_retry_rewrites_people(tmp_path, monkeypatch):
+    from slim.recorder import review
+    from slim.capture import facts
+    r = _existing(tmp_path, monkeypatch)
+    rel = str(r.note.relative_to(tmp_path))
+    monkeypatch.setattr(facts, "extract", lambda *a, **k: facts.Facts(
+        people=[{"name": "Dana Reyes", "quote": "verbatim words"}]))
+    review.handle_record_summary(note=rel, vault=tmp_path)
+    assert "\npeople: [Dana Reyes]\n" in r.note.read_text(encoding="utf-8")
+    # A retry that no longer finds anyone takes the property away again.
+    monkeypatch.setattr(facts, "extract", lambda *a, **k: facts.Facts(
+        people=[{"name": "Dana Reyes", "quote": "words nobody said here"}], other=["o"]))
+    review.handle_record_summary(note=rel, vault=tmp_path)
+    after = r.note.read_text(encoding="utf-8")
+    assert "people:" not in after and "- Dana Reyes *(unconfirmed)*" in after
+
+
+def test_set_people_sets_replaces_and_removes():
+    from slim.recorder import review
+    text = "---\ntitle: t\ntopics: [a]\norigin: recorded\n---\nbody people: x\n"
+    one = review.set_people(text, ["Dana Reyes"])
+    assert one == "---\ntitle: t\ntopics: [a]\npeople: [Dana Reyes]\norigin: recorded\n---\nbody people: x\n"
+    assert "people: [Sam Ito]\n" in review.set_people(one, ["Sam Ito"])
+    assert review.set_people(one, []) == text
