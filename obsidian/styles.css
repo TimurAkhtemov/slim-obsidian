@@ -973,3 +973,25 @@
 .nav-files-container .nav-folder:has(> .nav-folder-title[data-path="Attachments"]) {
   display: none;
 }
+
+/* A recording's provenance stays in its frontmatter (source mode and queries still see it) and
+   out of the Properties view: nobody reads who labelled a note every time they open it. */
+.metadata-property[data-property-key="origin"],
+.metadata-property[data-property-key="source"],
+.metadata-property[data-property-key="asr_model"],
+.metadata-property[data-property-key="tagged_by"],
+.metadata-property[data-property-key="subject_by"],
+.metadata-property[data-property-key="filed_by"],
+.metadata-property[data-property-key="speakers_by"],
+.metadata-property[data-property-key="audio_sha256"] {
+  display: none;
+}
+
+/* A fact whose words were found in the transcript: a click opens them there. */
+.slim-rendered-markdown li.slim-fact-quoted { cursor: pointer; }
+.slim-rendered-markdown li.slim-fact-quoted:hover { background: var(--background-modifier-hover); }
+.slim-transcript mark.slim-quote-hit {
+  background: var(--text-highlight-bg);
+  color: inherit;
+  border-radius: 2px;
+}

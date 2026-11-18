@@ -167,8 +167,8 @@ function effortLabel(effort) {
 const EFFORT_HINTS = { off: "fastest", low: "quick thinking", medium: "default", high: "most thorough" };
 
 // A lookup's icon in the chat (lucide names); a refused one is drawn as refused, whatever it was.
-const TOOL_ICONS = { search: "search", read_note: "file-text", list_folder: "folder" };
-const TOOL_VERBS = { search: "Searched", read_note: "Read", list_folder: "Listed" };
+const TOOL_ICONS = { search: "search", read_note: "file-text", list_folder: "folder", find_notes: "filter" };
+const TOOL_VERBS = { search: "Searched", read_note: "Read", list_folder: "Listed", find_notes: "Found" };
 
 function toolIcon(tool) {
   return tool?.refused ? "circle-slash" : TOOL_ICONS[tool?.name] || "dot";

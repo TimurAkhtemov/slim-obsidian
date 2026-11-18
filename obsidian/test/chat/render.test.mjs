@@ -494,6 +494,7 @@ test("after the answer the lookups fold into one summary row that opens on click
   assert.equal(find(summary(), (node) => node.cls === "slim-tool-summary-text").textContent,
                "Searched 2 \u00B7 Read 1 \u00B7 Listed 1 \u00B7 1 refused");
   assert.equal(toolSummary([{ name: "read_note", refused: true }]), "1 refused");
+  assert.equal(toolSummary([{ name: "find_notes" }, { name: "read_note" }]), "Found 1 · Read 1");
 });
 
 test("lookups before an edit stay above the run's steps", async () => {

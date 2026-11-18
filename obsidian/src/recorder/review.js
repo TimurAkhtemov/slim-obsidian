@@ -2,9 +2,9 @@
 "use strict";
 
 const { MarkdownRenderer, Notice } = require("obsidian");
-const { markdownBlockShortcut, stampSourceAtoms,
+const { markdownBlockShortcut, stampSourceAtoms, stampFactQuotes,
         markdownFromEditable } = require("./editable-markdown");
-const { TYPES, renderMeetingTabs } = require("./meeting-note");
+const { TYPES, renderMeetingTabs, factQuotes, wireFactQuotes } = require("./meeting-note");
 const { piiHint } = require("./pii");
 
 module.exports = {
@@ -39,7 +39,7 @@ module.exports = {
       const rendered = this.renderMarkdown(editor, markdown);
       // After the async render lands, mark every node whose source the serializer cannot
       // reconstruct — otherwise the first keystroke deletes it.
-      const stamp = () => stampSourceAtoms(editor, markdown);
+      const stamp = () => { stampSourceAtoms(editor, markdown); stampFactQuotes(editor, markdown); };
       stamp();
       if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
         window.setTimeout(stamp, 0);
@@ -106,17 +106,20 @@ module.exports = {
         editable: true,
         component: this.plugin,
         activeTab: this.activeTab,
+        quote: this.shownQuote || "",
         onTab: (value) => {
           this.summaryEditing = false;
+          this.shownQuote = "";
           this.activeTab = value;
           this.render();
         },
-        summaryPane: (body) => this.renderSummaryPane(body, parts.summary, editableSummary),
+        summaryPane: (body) => this.renderSummaryPane(body, parts.summary, editableSummary,
+                                                      parts.transcript),
         notesPane: (body) => this.renderNotesPane(body, parts.notes),
       });
   },
 
-  renderSummaryPane(generated, summary, editableSummary) {
+  renderSummaryPane(generated, summary, editableSummary, transcript = "") {
     if (editableSummary && this.summaryEditing) {
       const edit = generated.createDiv({ cls: "slim-summary-editing" });
       const toolbar = edit.createDiv({ cls: "slim-summary-editing-head" });
@@ -149,9 +152,21 @@ module.exports = {
     }
     const preview = generated.createDiv({
       cls: `slim-summary-preview${editableSummary ? " is-editable" : ""}`,
-      attr: editableSummary ? { role: "button", tabindex: "0", "aria-label": "Edit AI summary" } : {},
+      attr: editableSummary ? { role: "button", tabindex: "0", "aria-label": "Edit facts" } : {},
     });
-    this.renderMarkdown(preview.createDiv({ cls: "slim-rendered-markdown" }), summary);
+    const facts = factQuotes(summary);
+    const shown = preview.createDiv({ cls: "slim-rendered-markdown" });
+    const rendered = this.renderMarkdown(shown, facts.markdown);
+    if (!editableSummary) {
+      // Read-only, so a click is free to mean "show me where this was said".
+      const wire = () => wireFactQuotes(shown, facts.quotes, transcript, (quote) => {
+        this.shownQuote = quote;
+        this.activeTab = "transcript";
+        this.render();
+      });
+      if (rendered && typeof rendered.then === "function") rendered.then(wire);
+      else wire();
+    }
     if (editableSummary) {
       preview.createSpan({ cls: "slim-summary-edit-cue", text: "Edit" });
       const begin = (e) => {

@@ -204,8 +204,8 @@ var require_text = __commonJS({
       return effortOf(effort)[0].toUpperCase() + effortOf(effort).slice(1);
     }
     var EFFORT_HINTS = { off: "fastest", low: "quick thinking", medium: "default", high: "most thorough" };
-    var TOOL_ICONS = { search: "search", read_note: "file-text", list_folder: "folder" };
-    var TOOL_VERBS = { search: "Searched", read_note: "Read", list_folder: "Listed" };
+    var TOOL_ICONS = { search: "search", read_note: "file-text", list_folder: "folder", find_notes: "filter" };
+    var TOOL_VERBS = { search: "Searched", read_note: "Read", list_folder: "Listed", find_notes: "Found" };
     function toolIcon(tool) {
       return tool?.refused ? "circle-slash" : TOOL_ICONS[tool?.name] || "dot";
     }
@@ -3939,7 +3939,7 @@ var require_meeting_note = __commonJS({
           tail = afterOpen.slice(close.index + close[0].length);
         }
       }
-      const summaryMatch = managed.match(/<!-- slim:summary[^\n]*-->\s*\n## Summary\s*\n([\s\S]*?)\n<!-- \/slim:summary -->/);
+      const summaryMatch = managed.match(/<!-- slim:summary[^\n]*-->\s*\n## (?:Facts|Summary)\s*\n([\s\S]*?)\n<!-- \/slim:summary -->/);
       const notesMatch = managed.match(/(?:^|\n)## Notes\s*\n([\s\S]*?)(?=\n## Transcript\s*(?:\n|$))/);
       const transcriptMatch = managed.match(/(?:^|\n)## Transcript\s*\n([\s\S]*)$/);
       return {
@@ -3979,28 +3979,87 @@ ${fence}
 
 `;
     }
+    var FACT_QUOTE = /[ \t]*<!--q(.*?)-->[ \t]*$/;
+    var LIST_LINE = /^\s*(?:[-*+]|\d+\.)\s/;
+    function factQuotes(markdown) {
+      const quotes = [];
+      const lines = String(markdown || "").split("\n").map((line) => {
+        const found = line.match(FACT_QUOTE);
+        const quote = found ? found[1].trim().replace(/\s+/g, " ") : "";
+        if (LIST_LINE.test(line)) quotes.push(quote === "screenshot" ? "" : quote);
+        return found ? line.slice(0, found.index) : line;
+      });
+      return { markdown: lines.join("\n"), quotes };
+    }
+    function quoteWords(text) {
+      return Array.from(
+        String(text || "").matchAll(/[\p{L}\p{N}\p{M}]+/gu),
+        (m) => ({ word: m[0].toLowerCase(), start: m.index, end: m.index + m[0].length })
+      );
+    }
+    function findQuote(transcript, quote) {
+      const wanted = quoteWords(quote).map((w) => w.word);
+      const words = quoteWords(transcript);
+      if (!wanted.length) return null;
+      for (let i = 0; i + wanted.length <= words.length; i += 1) {
+        if (words[i].word !== wanted[0]) continue;
+        let j = 1;
+        while (j < wanted.length && words[i + j].word === wanted[j]) j += 1;
+        if (j === wanted.length) return { start: words[i].start, end: words[i + j - 1].end };
+      }
+      return null;
+    }
+    function markQuote(transcript, quote) {
+      const text = String(transcript || "");
+      const hit = findQuote(text, quote);
+      if (!hit) return text;
+      const stop = text.slice(hit.start, hit.end).search(/\r?\n\s*\r?\n/);
+      const end = stop >= 0 ? hit.start + stop : hit.end;
+      return `${text.slice(0, hit.start)}<mark class="slim-quote-hit">${text.slice(hit.start, end)}</mark>${text.slice(end)}`;
+    }
+    function wireFactQuotes(root, quotes, transcript, onQuote) {
+      if (!root || typeof root.querySelectorAll !== "function" || !onQuote) return;
+      const items = Array.from(root.querySelectorAll("li"));
+      if (items.length !== quotes.length) return;
+      items.forEach((item, i) => {
+        if (!quotes[i] || !findQuote(transcript, quotes[i])) return;
+        if (item.classList && typeof item.classList.add === "function") item.classList.add("slim-fact-quoted");
+        item.addEventListener("click", (e) => {
+          if (e && e.target && typeof e.target.closest === "function" && e.target.closest("a, input")) return;
+          onQuote(quotes[i]);
+        });
+      });
+    }
     function renderMeetingTabs(app, el, parts, sourcePath, {
       editable = false,
       component = null,
       activeTab = "summary",
       onTab = null,
       summaryPane = null,
-      notesPane = null
+      notesPane = null,
+      onQuote = null,
+      quote = ""
     } = {}) {
       const renderMarkdown = (target, markdown) => {
         if (!markdown) {
           target.createEl("p", { cls: "slim-empty", text: "Nothing was captured here." });
-          return;
+          return void 0;
         }
         if (MarkdownRenderer && typeof MarkdownRenderer.render === "function") {
-          MarkdownRenderer.render(app, markdown, target, sourcePath || "", component).catch((e) => {
+          return MarkdownRenderer.render(app, markdown, target, sourcePath || "", component).catch((e) => {
             console.error("[slim] render meeting", e);
             target.setText(markdown);
           });
-        } else target.setText(markdown);
+        }
+        target.setText(markdown);
+        return void 0;
+      };
+      const after = (rendered, then) => {
+        if (rendered && typeof rendered.then === "function") rendered.then(then);
+        else then();
       };
       const tabs = el.createDiv({ cls: "slim-object-tabs", attr: { role: "tablist" } });
-      [["summary", "AI summary"], ["notes", "My notes"], ["transcript", "Transcript"]].forEach(([value, label]) => {
+      [["summary", "Facts"], ["notes", "My notes"], ["transcript", "Transcript"]].forEach(([value, label]) => {
         const tab = tabs.createEl("button", {
           cls: `slim-object-tab${activeTab === value ? " is-active" : ""}`,
           text: label,
@@ -4012,19 +4071,27 @@ ${fence}
       });
       const body = el.createDiv({ cls: `slim-object-body is-${activeTab}` });
       if (activeTab === "summary") {
-        body.createDiv({ cls: "slim-object-section-label", text: "Generated summary" });
+        body.createDiv({ cls: "slim-object-section-label", text: "Facts from this recording" });
         if (editable && summaryPane) summaryPane(body);
-        else renderMarkdown(body.createDiv({ cls: "slim-rendered-markdown" }), parts.summary);
+        else {
+          const facts = factQuotes(parts.summary);
+          const target = body.createDiv({ cls: "slim-rendered-markdown" });
+          after(
+            renderMarkdown(target, facts.markdown),
+            () => wireFactQuotes(target, facts.quotes, parts.transcript, onQuote)
+          );
+        }
       } else if (activeTab === "notes") {
         body.createDiv({ cls: "slim-object-section-label", text: "Your notes" });
         if (editable && notesPane) notesPane(body);
         else renderMarkdown(body.createDiv({ cls: "slim-rendered-markdown" }), parts.notes);
       } else {
         body.createDiv({ cls: "slim-object-section-label", text: "Raw transcript \u2014 read only" });
-        renderMarkdown(
-          body.createDiv({ cls: "slim-rendered-markdown slim-transcript" }),
-          parts.transcript
-        );
+        const target = body.createDiv({ cls: "slim-rendered-markdown slim-transcript" });
+        after(renderMarkdown(target, quote ? markQuote(parts.transcript, quote) : parts.transcript), () => {
+          const hit = quote && typeof target.querySelector === "function" ? target.querySelector("mark.slim-quote-hit") : null;
+          if (hit && typeof hit.scrollIntoView === "function") hit.scrollIntoView({ block: "center" });
+        });
       }
       return body;
     }
@@ -4036,6 +4103,12 @@ ${fence}
 ${body}
 ${fence}`);
       let activeTab = "summary";
+      let quote = "";
+      const openQuote = (value) => {
+        quote = value;
+        activeTab = "transcript";
+        draw();
+      };
       const draw = () => {
         el.empty();
         el.addClass("slim-meeting-object");
@@ -4051,13 +4124,17 @@ ${fence}`);
           editable: false,
           component: plugin,
           activeTab,
+          quote,
+          onQuote: openQuote,
           onTab: (value) => {
+            quote = "";
             activeTab = value;
             draw();
           }
         });
       };
       draw();
+      return { openQuote };
     }
     module2.exports = {
       STAGING_DIR,
@@ -4075,7 +4152,11 @@ ${fence}`);
       hasMeetingBlock,
       embedLegacyMeetingBlock,
       renderMeetingTabs,
-      renderPassiveMeetingBlock
+      renderPassiveMeetingBlock,
+      factQuotes,
+      findQuote,
+      markQuote,
+      wireFactQuotes
     };
   }
 });
@@ -5180,7 +5261,7 @@ var require_filing = __commonJS({
         if (typeof this.plugin.watchRecording === "function") {
           stop = this.plugin.watchRecording(jobId, (progress) => {
             const elapsed = Math.round((Date.now() - this.retryStartedAt) / 1e3);
-            const label = progress.label || "Rewriting the summary";
+            const label = progress.label || "Extracting the facts";
             this.retryStatus = `${label}\u2026 ${elapsed}s`;
             this.updateRetryStatusUI();
           });
@@ -5198,7 +5279,7 @@ var require_filing = __commonJS({
           this.activeTab = "summary";
         } catch (e) {
           console.error("[slim] retry summary", e);
-          new Notice(`SLIM: the summary was not rewritten \u2014 ${e.message || e}`);
+          new Notice(`SLIM: the facts were not rewritten \u2014 ${e.message || e}`);
         } finally {
           if (stop) stop();
           this.retrying = false;
@@ -5273,7 +5354,7 @@ var require_render2 = __commonJS({
         input.addEventListener("input", (e) => {
           this.retryInstructions = e.target.value;
         });
-        const button = row.createEl("button", { text: "Retry summary" });
+        const button = row.createEl("button", { text: "Retry facts" });
         button.disabled = !!this.retrying;
         button.addEventListener("click", () => this.retrySummary());
         row.createSpan({ cls: "slim-retry-status", text: this.retryStatus || "" });
@@ -5631,6 +5712,18 @@ var require_editable_markdown = __commonJS({
         }
       }
     }
+    var QUOTE_COMMENT = /[ \t]*(<!--q.*?-->)[ \t]*$/;
+    function stampFactQuotes(root, markdown) {
+      if (!root || typeof root.querySelectorAll !== "function") return;
+      const lines = String(markdown || "").split("\n").filter((line) => /^\s*(?:[-*+]|\d+\.)\s/.test(line));
+      if (!lines.some((line) => QUOTE_COMMENT.test(line))) return;
+      const items = Array.from(root.querySelectorAll("li"));
+      if (items.length !== lines.length) return;
+      items.forEach((item, i) => {
+        const found = lines[i].match(QUOTE_COMMENT);
+        if (found && typeof item.setAttribute === "function") item.setAttribute("data-slim-quote", found[1]);
+      });
+    }
     function inlineMarkdown(node) {
       if (!node) return "";
       if (node.nodeType === 3) return node.nodeValue || "";
@@ -5655,8 +5748,13 @@ var require_editable_markdown = __commonJS({
             if (tag === "ul" || tag === "ol") inner.push(list(child, depth + 1));
             else own.push(inlineMarkdown(child));
           }
+          const attr = (name) => typeof li.getAttribute === "function" ? li.getAttribute(name) : null;
+          const task = attr("data-task");
+          const box = task != null ? `[${String(task).trim() || " "}] ` : "";
+          const quote = attr("data-slim-quote");
           const marker = ordered ? `${i + 1}.` : "-";
-          return [`${"	".repeat(depth)}${marker} ${own.join("").trim()}`, ...inner].join("\n");
+          const line = `${"	".repeat(depth)}${marker} ${box}${own.join("").trim()}${quote ? ` ${quote}` : ""}`;
+          return [line, ...inner].join("\n");
         }).join("\n");
       };
       const block = (node) => {
@@ -5678,6 +5776,7 @@ ${node.textContent || ""}
       markdownBlockShortcut,
       SOURCE_ATOM,
       stampSourceAtoms,
+      stampFactQuotes,
       inlineMarkdown,
       markdownFromEditable
     };
@@ -5692,9 +5791,10 @@ var require_review = __commonJS({
     var {
       markdownBlockShortcut,
       stampSourceAtoms,
+      stampFactQuotes,
       markdownFromEditable
     } = require_editable_markdown();
-    var { TYPES, renderMeetingTabs } = require_meeting_note();
+    var { TYPES, renderMeetingTabs, factQuotes, wireFactQuotes } = require_meeting_note();
     var { piiHint } = require_pii();
     module2.exports = {
       /* Returns the render promise when there is one, so a caller can act when the DOM is
@@ -5732,7 +5832,10 @@ var require_review = __commonJS({
         });
         if (markdown) {
           const rendered = this.renderMarkdown(editor, markdown);
-          const stamp = () => stampSourceAtoms(editor, markdown);
+          const stamp = () => {
+            stampSourceAtoms(editor, markdown);
+            stampFactQuotes(editor, markdown);
+          };
           stamp();
           if (typeof window !== "undefined" && typeof window.setTimeout === "function") {
             window.setTimeout(stamp, 0);
@@ -5796,17 +5899,24 @@ var require_review = __commonJS({
             editable: true,
             component: this.plugin,
             activeTab: this.activeTab,
+            quote: this.shownQuote || "",
             onTab: (value) => {
               this.summaryEditing = false;
+              this.shownQuote = "";
               this.activeTab = value;
               this.render();
             },
-            summaryPane: (body) => this.renderSummaryPane(body, parts.summary, editableSummary),
+            summaryPane: (body) => this.renderSummaryPane(
+              body,
+              parts.summary,
+              editableSummary,
+              parts.transcript
+            ),
             notesPane: (body) => this.renderNotesPane(body, parts.notes)
           }
         );
       },
-      renderSummaryPane(generated, summary, editableSummary) {
+      renderSummaryPane(generated, summary, editableSummary, transcript = "") {
         if (editableSummary && this.summaryEditing) {
           const edit = generated.createDiv({ cls: "slim-summary-editing" });
           const toolbar = edit.createDiv({ cls: "slim-summary-editing-head" });
@@ -5839,9 +5949,20 @@ var require_review = __commonJS({
         }
         const preview = generated.createDiv({
           cls: `slim-summary-preview${editableSummary ? " is-editable" : ""}`,
-          attr: editableSummary ? { role: "button", tabindex: "0", "aria-label": "Edit AI summary" } : {}
+          attr: editableSummary ? { role: "button", tabindex: "0", "aria-label": "Edit facts" } : {}
         });
-        this.renderMarkdown(preview.createDiv({ cls: "slim-rendered-markdown" }), summary);
+        const facts = factQuotes(summary);
+        const shown = preview.createDiv({ cls: "slim-rendered-markdown" });
+        const rendered = this.renderMarkdown(shown, facts.markdown);
+        if (!editableSummary) {
+          const wire = () => wireFactQuotes(shown, facts.quotes, transcript, (quote) => {
+            this.shownQuote = quote;
+            this.activeTab = "transcript";
+            this.render();
+          });
+          if (rendered && typeof rendered.then === "function") rendered.then(wire);
+          else wire();
+        }
         if (editableSummary) {
           preview.createSpan({ cls: "slim-summary-edit-cue", text: "Edit" });
           const begin = (e) => {
