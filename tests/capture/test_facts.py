@@ -20,6 +20,7 @@ RAW = {"people": [{"name": "Dana Reyes", "role": "recruiter", "quote": "This is 
        "decisions": [], "open_questions": [], "outline": [], "terms": [],
        "other": ["Tone was warm"]}
 EMPTY = {k: [] for k in RAW}
+SLIDE = "![[Attachments/Recorder/x/paste-001.png]]"
 
 
 @pytest.fixture
@@ -44,7 +45,7 @@ def failing_llm(monkeypatch):
 
 def test_render_marks_unconfirmed_and_groups_commitments_by_owner(fake_llm):
     fake_llm(RAW)
-    md = facts.render(facts.extract(T), [T])
+    md = facts.render(facts.extract(T), [T, SLIDE])
     assert "### People\n- Dana Reyes — recruiter <!--q" in md
     assert "- Sam Ito *(unconfirmed)* <!--q" in md
     assert "### Numbers\n- Base range: 150–170k <!--q" in md
@@ -232,5 +233,15 @@ def test_the_trace_carries_counts_and_no_prose(fake_llm, monkeypatch):
 
 def test_counts_report_each_state(fake_llm):
     fake_llm(RAW)
-    assert facts.counts(facts.extract(T), [T]) == {
+    assert facts.counts(facts.extract(T), [T, SLIDE]) == {
         "facts": 6, "confirmed": 3, "near": 0, "screenshot": 1, "unconfirmed": 2}
+    # With no image in the notes, "screenshot" is a claim nothing backs.
+    assert facts.counts(facts.extract(T), [T])["unconfirmed"] == 3
+
+
+def test_a_name_goes_to_people_only_when_the_name_itself_was_said_or_typed(fake_llm):
+    fake_llm({**EMPTY, "people": [{"name": "Elon Musk", "quote": "the recruiter"},
+                                  {"name": "Priya Nair", "quote": "the recruiter"}]})
+    f = facts.extract(T)
+    assert facts.people(f, [T]) == []
+    assert facts.people(f, [T, "met Priya Nair today"]) == ["Priya Nair"]

@@ -293,7 +293,8 @@ def cmd_facts(args):
         return
     left = totals["pending"] - totals["converted"]
     print(f"{totals['converted']} converted, {totals['failed']} failed, "
-          f"{totals['empty']} with nothing extracted, {left} still pending")
+          f"{totals['empty']} with nothing extracted, {left} still pending"
+          + (f" ({totals['unmasked']} not masked yet)" if totals["unmasked"] else ""))
     if totals["failed"] or failed:
         raise SystemExit(1)
 

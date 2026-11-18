@@ -44,6 +44,12 @@ def old(vault: Path, rel: str, *, date="2026-03-02", extra_fm="", summary="An ol
     return text
 
 
+@pytest.fixture(autouse=True)
+def _masking_off(monkeypatch):
+    from slim import config
+    monkeypatch.setattr(config, "PII_MASK", ())
+
+
 @pytest.fixture
 def indexed(monkeypatch):
     calls = []
@@ -183,7 +189,7 @@ def test_dry_run_calls_no_model_and_writes_nothing(tmp_path, indexed):
         raise AssertionError("the model was called")
 
     totals = backfill.run(tmp_path, limit=None, dry_run=True, extract=never, out=said.append)
-    assert totals == {"pending": 1, "converted": 0, "failed": 0, "empty": 0}
+    assert totals == {"pending": 1, "converted": 0, "failed": 0, "empty": 0, "unmasked": 0}
     assert said == ["Notes/a/call.md", "dry run: 1 recording would be converted"]
     assert (tmp_path / "Notes/a/call.md").read_bytes() == before.encode()
 
@@ -193,7 +199,7 @@ def test_run_respects_limit_and_resumes(tmp_path, indexed):
         old(tmp_path, f"Notes/a/call{i}.md", date=day)
     said = []
     first = backfill.run(tmp_path, limit=1, dry_run=False, extract=extracting(), out=said.append)
-    assert first == {"pending": 3, "converted": 1, "failed": 0, "empty": 0}
+    assert first == {"pending": 3, "converted": 1, "failed": 0, "empty": 0, "unmasked": 0}
     assert backfill.pending(tmp_path) == ["Notes/a/call1.md", "Notes/a/call2.md"]
     second = backfill.run(tmp_path, limit=1, dry_run=False, extract=extracting(), out=said.append)
     assert second["converted"] == 1 and backfill.pending(tmp_path) == ["Notes/a/call2.md"]
@@ -211,7 +217,7 @@ def test_a_failing_note_does_not_use_up_the_limit_or_stop_the_run(tmp_path, inde
         return facts.Facts(**FOUND)
 
     totals = backfill.run(tmp_path, limit=1, dry_run=False, extract=extract, out=said.append)
-    assert totals == {"pending": 2, "converted": 1, "failed": 1, "empty": 0}
+    assert totals == {"pending": 2, "converted": 1, "failed": 1, "empty": 0, "unmasked": 0}
     assert said[0] == "Notes/a/call0.md  failed: RuntimeError"       # the class, never the text
     assert backfill.pending(tmp_path) == ["Notes/a/call0.md"]
 
@@ -236,3 +242,46 @@ def test_a_note_written_but_not_indexed_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(state, "index_now", lambda v, rel, **kw: {"error": "embedder down"})
     out = backfill.convert(tmp_path, "Notes/a/call.md", extract=extracting())
     assert out["status"] == "converted" and out["index_error"] == "embedder down"
+
+
+# --- review fixes -----------------------------------------------------------------------------
+
+def test_a_note_with_nobody_confirmed_keeps_every_other_byte(tmp_path, indexed):
+    """Removing `people:` once rewrote the whole note line by line."""
+    before = old(tmp_path, "Notes/a/call.md", extra_fm="people:\n  - Ann\n  - Bob\n").replace(
+        "Written after the block.", "Written\x0cafter the block.")
+    (tmp_path / "Notes/a/call.md").write_text(before, encoding="utf-8")
+    out = backfill.convert(tmp_path, "Notes/a/call.md", extract=extracting(other=["Tone was warm"]))
+    after = (tmp_path / "Notes/a/call.md").read_text(encoding="utf-8")
+    assert out["status"] == "converted"
+    assert after[after.index("## Notes"):] == before[before.index("## Notes"):]
+    head = after.split("\n---\n")[0]
+    assert "people" not in head and "Ann" not in head and "topics: [jobs]" in head
+
+
+def test_set_people_with_no_names_drops_a_block_list_whole():
+    from slim.recorder import review
+    text = "---\ntitle: t\npeople:\n  - Ann\n  - Bob\ntopics:\n  - jobs\n---\nbody\x0cpeople: x\n"
+    assert review.set_people(text, []) == "---\ntitle: t\ntopics:\n  - jobs\n---\nbody\x0cpeople: x\n"
+
+
+def test_an_unmasked_recording_is_passed_over_while_masking_is_on(tmp_path, indexed, monkeypatch):
+    """Facts from a raw transcript would put the value in the note, its quotes and the index."""
+    from slim import config
+    from slim.capture import pii
+    monkeypatch.setattr(config, "PII_MASK", config.PII_DEFAULT)
+    before = old(tmp_path, "Notes/a/raw.md", date="2026-03-01")
+    old(tmp_path, "Notes/a/masked.md", date="2026-03-02", extra_fm=f"pii_by: {pii.VERSION}\n")
+
+    def extract(transcript, **kw):
+        return facts.Facts(**FOUND)
+
+    said = []
+    totals = backfill.run(tmp_path, limit=None, dry_run=False, extract=extract, out=said.append)
+    assert totals == {"pending": 2, "converted": 1, "failed": 0, "empty": 0, "unmasked": 1}
+    assert said[0] == "Notes/a/raw.md  not masked yet; run `slim mask` on it first"
+    assert (tmp_path / "Notes/a/raw.md").read_bytes() == before.encode()
+    said.clear()
+    backfill.run(tmp_path, limit=None, dry_run=True, extract=extract, out=said.append)
+    assert said == ["Notes/a/raw.md  (not masked yet)",
+                    "dry run: 0 recordings would be converted, 1 not masked yet"]

@@ -15,7 +15,7 @@ def test_quote_with_comment_closers_survives_the_line_and_confirms():
 
 
 def test_near_match_confirms_a_long_quote_with_one_wrong_word():
-    assert facts.status("the base is one sixty to one seventy that's firm", [T]) == "near"
+    assert facts.status("hi this is dana reyes i'm a recruiter", [T]) == "near"
 
 
 def test_short_quote_needs_an_exact_match():
@@ -34,7 +34,7 @@ def test_empty_quote_is_unconfirmed():
 
 def test_the_quote_words_scattered_over_a_long_source_do_not_confirm():
     """Near means one place in the source, not the same common words spread across it."""
-    quote = "the base is one sixty to one seventy that's firm"
+    quote = "the base is one fifty to one seventy that's solid"
     spread = " filler filler filler filler filler filler filler filler filler filler filler ".join(
         "the base is one fifty to one seventy that's firm".split())
     assert facts.status(quote, [spread]) == "unconfirmed"
@@ -42,7 +42,7 @@ def test_the_quote_words_scattered_over_a_long_source_do_not_confirm():
 
 def test_near_match_is_found_deep_in_a_long_source():
     long = ("word " * 5000) + T + (" word" * 5000)
-    assert facts.status("the base is one sixty to one seventy that's firm", [long]) == "near"
+    assert facts.status("hi this is dana reyes i'm a recruiter", [long]) == "near"
 
 
 def test_owner_notes_confirm_like_the_transcript():
@@ -50,7 +50,7 @@ def test_owner_notes_confirm_like_the_transcript():
 
 
 def test_screenshot_quote_has_its_own_state():
-    assert facts.status(facts.SCREENSHOT, [T]) == "screenshot"
+    assert facts.status(facts.SCREENSHOT, [T, "![[slide.png]]"]) == "screenshot"
 
 
 def test_line_marks_the_states_and_drops_an_empty_quote():
@@ -105,7 +105,7 @@ def test_parse_skips_lines_outside_a_known_section():
 
 
 def test_indexable_keeps_confirmed_and_screenshot_only():
-    assert facts.indexable(NOTE, [T]) == (
+    assert facts.indexable(NOTE, [T, "![[slide.png]]"]) == (
         "People: Dana Reyes — recruiter\nTerms: Margin: $2/||w||$")
 
 
@@ -117,3 +117,45 @@ def test_old_summary_note_has_no_facts_section():
 def test_plain_drops_quote_comments_only():
     assert facts.plain("### People\n- A *(unconfirmed)* <!--q said a -->\n- B") == (
         "### People\n- A *(unconfirmed)*\n- B")
+
+
+# --- review fixes: what a near match and a screenshot may not confirm -------------------------
+
+SAID = ("So the base salary is 120 thousand dollars a year, and we decided to ship it on friday. "
+        "I think you will maybe then send over all of the stuff report.")
+
+
+def test_a_short_quote_with_its_words_in_order_but_not_together_is_unconfirmed():
+    assert facts.status("base to seventy", [T]) == "unconfirmed"
+
+
+def test_a_near_match_never_confirms_a_different_number_or_date():
+    assert facts.status("the base salary is 150 thousand dollars a year", [SAID]) == "unconfirmed"
+    assert facts.status("the base salary is one fifty thousand dollars a year", [SAID]) == "unconfirmed"
+    assert facts.status("and we decided to ship it on monday", [SAID]) == "unconfirmed"
+    # A wrong ordinary word still near-matches.
+    assert facts.status("so the base pay is 120 thousand dollars a year", [SAID]) == "near"
+
+
+def test_a_near_match_never_confirms_across_a_negation():
+    assert facts.status("and we decided not to ship it on friday", [SAID]) == "unconfirmed"
+    said = "the plan is that we will not ship the new build this friday"
+    assert facts.status("the plan is that we will ship the new build this friday", [said]) == "unconfirmed"
+
+
+def test_a_near_match_is_one_place_not_words_picked_out_of_a_long_stretch():
+    assert facts.status("I will send the report", [SAID]) == "unconfirmed"
+
+
+def test_a_screenshot_fact_needs_an_image_in_the_notes():
+    assert facts.status(facts.SCREENSHOT, [T]) == "unconfirmed"
+    assert facts.status(facts.SCREENSHOT, [T, "![[Attachments/Recorder/x/paste-001.png]]"]) == "screenshot"
+    assert facts.indexable(NOTE, [T]) == "People: Dana Reyes — recruiter"
+
+
+def test_a_fact_that_starts_like_a_list_marker_stays_one_list_item():
+    """`- 1. Intro` renders as a nested list, and the card's editor then loses every quote."""
+    assert facts.line("1. Intro: what a kernel is", "q", "confirmed").startswith("1\\. Intro")
+    assert facts.line("- dash", "", "") == "dash" and facts.line("# 5 things", "", "") == "5 things"
+    [f] = facts.parse("### Outline\n- " + facts.line("1. Intro", "said it", "confirmed"))
+    assert f.quote == "said it"

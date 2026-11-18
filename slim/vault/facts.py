@@ -57,9 +57,28 @@ def _run(needle: tuple[str, ...], hay: tuple[str, ...]) -> bool:
     return f" {' '.join(needle)} " in f" {' '.join(hay)} "
 
 
+# Words a near match may not differ in: one of these wrong, missing or added is a different
+# fact ("120 thousand" for "150 thousand", "decided to" for "decided not to"), however many
+# other words agree. Such a quote must be found exactly.
+_WEIGHTY = frozenset("""
+    not no never nor neither none without cannot don doesn didn won wouldn shouldn couldn isn
+    aren wasn weren hasn haven hadn
+    zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen
+    fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty
+    ninety hundred thousand million billion trillion half quarter double triple
+    january february march april may june july august september october november december
+    monday tuesday wednesday thursday friday saturday sunday
+""".split())
+
+
+def _weighty(word: str) -> bool:
+    return word in _WEIGHTY or any(ch.isdigit() for ch in word)
+
+
 def _near(quote: tuple[str, ...], source: tuple[str, ...]) -> bool:
-    """One window of the source holds NEAR_RATIO of the quote's words in order. Windows are
-    three quotes long and step by one, so any place up to two quotes long sits whole in one."""
+    """One place in the source holds NEAR_RATIO of the quote's words in order: no longer than
+    the quote plus a couple of words, and differing from it in no number, date or negation.
+    Windows are three quotes long and step by one, so any such place sits whole in one."""
     n = len(quote)
     need = NEAR_RATIO * n
     wanted = set(quote)
@@ -68,20 +87,32 @@ def _near(quote: tuple[str, ...], source: tuple[str, ...]) -> bool:
         # Cheap first: most windows share almost no word with the quote.
         if sum(w in wanted for w in window) < need:
             continue
-        blocks = SequenceMatcher(None, quote, window, autojunk=False).get_matching_blocks()
-        if sum(b.size for b in blocks) >= need:
-            return True
+        blocks = [b for b in SequenceMatcher(None, quote, window, autojunk=False).get_matching_blocks()
+                  if b.size]
+        if sum(b.size for b in blocks) < need:
+            continue
+        first, last = blocks[0].b, blocks[-1].b + blocks[-1].size
+        if last - first > n + max(2, n // 4):
+            continue                        # words picked out of a long stretch, not one place
+        in_quote = {i for b in blocks for i in range(b.a, b.a + b.size)}
+        in_window = {j for b in blocks for j in range(b.b, b.b + b.size)}
+        if any(_weighty(quote[i]) for i in range(n) if i not in in_quote):
+            continue
+        if any(_weighty(window[j]) for j in range(first, last) if j not in in_window):
+            continue
+        return True
     return False
 
 
 def status(quote: str, sources: list[str]) -> str:
     """`confirmed`, `near`, `screenshot` or `unconfirmed`: whether the words a fact claims to
-    rest on are in any source (the transcript, the owner's typed notes)."""
+    rest on are in any source (the transcript, the owner's typed notes). A fact said to come
+    from a screenshot has no words to look for, so it stands only where an image is embedded."""
     words = tuple(normalize(quote))
     if not words:
         return "unconfirmed"
     if words == (SCREENSHOT,):
-        return "screenshot"
+        return "screenshot" if any("![" in s for s in sources if s) else "unconfirmed"
     texts = [_words(s) for s in sources if s]
     if any(_run(words, t) for t in texts):
         return "confirmed"
@@ -98,7 +129,10 @@ def line(text: str, quote: str, state: str) -> str:
     """One fact as a list line, without its leading `- `. Runs of `-` and `>` leave the quote,
     so a transcript that says `-->` cannot close the comment early; the check ignores
     punctuation, so the quote still confirms."""
-    out = _flat(text).replace("<!--", "").replace("-->", "") + _MARKS.get(state, "")
+    out = _flat(text).replace("<!--", "").replace("-->", "→")
+    # One list item, whatever the text opens with: `- 1. Intro` would render as a nested list.
+    out = re.sub(r"^(\d+)([.)])", r"\1\\\2", re.sub(r"^(?:[-*+>#]+\s+)+", "", out))
+    out += _MARKS.get(state, "")
     quote = SCREENSHOT if state == "screenshot" else _flat(re.sub(r"[->]+", " ", quote))
     return f"{out} <!--q {quote} -->" if quote else out
 

@@ -384,6 +384,8 @@ def facts_vault(tmp_path, monkeypatch):
     monkeypatch.setattr(identity, "require_vault_identity", lambda con, **kw: None)
     monkeypatch.setattr(state, "index_now", lambda vault, rel, **kw: {"note": rel})
     monkeypatch.setattr(llm, "busy", lambda: False)
+    from slim import config
+    monkeypatch.setattr(config, "PII_MASK", ())
     return v
 
 
@@ -447,3 +449,16 @@ def test_busy_reads_the_server_s_slots_and_is_false_when_it_cannot_tell(monkeypa
         raise OSError("connection refused")
     monkeypatch.setattr(llm.urllib.request, "urlopen", down)
     assert llm.busy() is False
+
+
+def test_facts_backfill_exits_non_zero_when_a_note_fails(monkeypatch, facts_vault, capsys):
+    from slim.recorder import backfill
+    real = backfill.run
+
+    def boom(transcript, **kw):
+        raise RuntimeError("x")
+    monkeypatch.setattr(backfill, "run", lambda vault, **kw: real(vault, **{**kw, "extract": boom}))
+    with pytest.raises(SystemExit) as e:
+        _run_facts(monkeypatch, "--backfill")
+    assert e.value.code == 1
+    assert "0 converted, 2 failed" in capsys.readouterr().out

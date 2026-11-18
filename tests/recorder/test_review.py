@@ -181,7 +181,7 @@ def test_retrying_the_summary_rewrites_only_the_summary(tmp_path, monkeypatch):
     def fake_sum(transcript, **kw):
         seen.update(transcript=transcript, **kw)
         return facts.Facts(other=["A better summary."],
-                           people=[{"name": "Dana Reyes", "quote": "verbatim words"}],
+                           people=[{"name": "Verbatim", "quote": "verbatim words"}],
                            terms=[{"term": "Kernels", "definition": "The dual form.",
                                    "quote": "verbatim words"}])
     monkeypatch.setattr(facts, "extract", fake_sum)
@@ -193,7 +193,7 @@ def test_retrying_the_summary_rewrites_only_the_summary(tmp_path, monkeypatch):
     assert "A better summary." in after and "### Terms\n- Kernels: The dual form." in after
     # A note filed with a summary becomes a facts note, and the names found go to `people`.
     assert "## Facts" in after and "## Summary" not in after
-    assert 'prompt="facts-v1"' in after and "\npeople: [Dana Reyes]\n" in after
+    assert 'prompt="facts-v1"' in after and "\npeople: [Verbatim]\n" in after
     assert "verbatim words" in after                     # the raw record survives a retry
     assert seen["transcript"].strip() == "verbatim words"
     assert seen["instructions"] == "organise by concept"
@@ -380,9 +380,9 @@ def test_retry_rewrites_people(tmp_path, monkeypatch):
     r = _existing(tmp_path, monkeypatch)
     rel = str(r.note.relative_to(tmp_path))
     monkeypatch.setattr(facts, "extract", lambda *a, **k: facts.Facts(
-        people=[{"name": "Dana Reyes", "quote": "verbatim words"}]))
+        people=[{"name": "Verbatim", "quote": "verbatim words"}]))
     review.handle_record_summary(note=rel, vault=tmp_path)
-    assert "\npeople: [Dana Reyes]\n" in r.note.read_text(encoding="utf-8")
+    assert "\npeople: [Verbatim]\n" in r.note.read_text(encoding="utf-8")
     # A retry that no longer finds anyone takes the property away again.
     monkeypatch.setattr(facts, "extract", lambda *a, **k: facts.Facts(
         people=[{"name": "Dana Reyes", "quote": "words nobody said here"}], other=["o"]))

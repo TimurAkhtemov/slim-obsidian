@@ -50,7 +50,9 @@ audio  ->  transcript  ->  LABEL  ->  FILE  ->  INDEX  ->  TALK
    - **The derived section is facts, not a summary** (`capture/facts.py`): the owner chats with
      a recording and never read its summary. Each fact is one list line carrying the transcript
      words it rests on (`<!--q … -->`), and code looks for them (`vault/facts.py`) in the
-     transcript and the owner's typed notes. One not found is kept and marked
+     transcript and the owner's typed notes: word for word, or 80% of them in one place
+     with no number, date or negation differing. A fact "from a screenshot" stands only where
+     the notes embed an image. One not found is kept and marked
      `*(unconfirmed)*`; a free `Other` section of at most five lines is never checked. A note
      filed with `## Summary` is still read; `slim facts --backfill` converts it by splice.
    - **Recordings are masked before any model reads them** (`capture/pii.py`; the owner's

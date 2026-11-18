@@ -13,8 +13,8 @@ import os
 from datetime import datetime, timezone   # noqa: F401 - `timezone` for callers building dates
 from pathlib import Path
 
-from .. import llm, trace
-from ..capture import facts
+from .. import config, llm, trace
+from ..capture import facts, pii
 from ..index.ingest import indexable
 from ..vault import facts as lines
 from ..vault.frontmatter import parse_frontmatter
@@ -57,6 +57,13 @@ def pending(vault: Path) -> list[str]:
     return [rel for _when, rel in sorted(found)]
 
 
+def unmasked(text: str) -> bool:
+    """A recording `slim mask` has not checked with the current masker, while masking is on.
+    Its facts would carry a raw value into the note, the quotes and the index, in terse lines
+    where a later `slim mask` may no longer recognise it."""
+    return bool(config.PII_MASK) and parse_frontmatter(text)[0].get("pii_by") != pii.VERSION
+
+
 def convert(vault: Path, rel: str, *, extract=facts.extract) -> dict:
     """One recording to facts. Returns {"note", "status", "error"}: `converted`, `empty` (the
     model found nothing, so the note keeps what it has) or `failed` (the reason in `error`:
@@ -69,6 +76,8 @@ def convert(vault: Path, rel: str, *, extract=facts.extract) -> dict:
         # Recordings SLIM writes are LF; a second code path for CR would be a second way to
         # move bytes nobody asked to move.
         return {**out, "error": "CR line endings"}
+    if unmasked(text):
+        return {**out, "status": "unmasked"}
     try:
         parts = note_writer.read_review_sections(text)
         note_writer.set_facts(text, "- x")          # can it be placed? Asked before the model is.
@@ -120,6 +129,8 @@ def _said(result: dict) -> str:
         counts = result.get("counts") or {}
         line = f"{rel}  converted ({counts.get('facts', 0)} facts, {counts.get('unconfirmed', 0)} unconfirmed)"
         return line + (f"\n  ⚠ not re-indexed: {result['index_error']}" if result.get("index_error") else "")
+    if result["status"] == "unmasked":
+        return f"{rel}  not masked yet; run `slim mask` on it first"
     if result["status"] == "empty":
         return f"{rel}  nothing extracted; left as it was"
     return f"{rel}  failed: {result['error']}"
@@ -130,11 +141,15 @@ def run(vault: Path, *, limit: int | None, dry_run: bool, extract=facts.extract,
     a note that fails is reported and passed over, so it cannot hold the rest back. A dry run
     lists what would be converted and calls no model."""
     todo = pending(vault)
-    totals = {"pending": len(todo), "converted": 0, "failed": 0, "empty": 0}
+    totals = {"pending": len(todo), "converted": 0, "failed": 0, "empty": 0, "unmasked": 0}
     if dry_run:
         for rel in todo:
-            out(rel)
-        out(f"dry run: {len(todo)} recording{'' if len(todo) == 1 else 's'} would be converted")
+            raw = unmasked((Path(vault) / rel).read_text(encoding="utf-8"))
+            totals["unmasked"] += raw
+            out(rel + ("  (not masked yet)" if raw else ""))
+        ready = len(todo) - totals["unmasked"]
+        out(f"dry run: {ready} recording{'' if ready == 1 else 's'} would be converted"
+            + (f", {totals['unmasked']} not masked yet" if totals["unmasked"] else ""))
         return totals
     for rel in todo:
         if limit is not None and totals["converted"] >= limit:

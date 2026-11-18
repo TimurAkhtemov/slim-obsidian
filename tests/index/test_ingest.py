@@ -324,6 +324,8 @@ origin: recorded
 
 Onsite is in Austin.
 
+![[Attachments/Recorder/x/paste-001.png]]
+
 ## Transcript
 
 ''' + T + "\n````\n"

@@ -29,7 +29,8 @@ def set_people(text: str, people: list[str]) -> str:
 
     names = [c for c in (note_writer._clean_scalar(p) for p in people) if c]
     if not names:
-        return _strip_frontmatter_key(text, "people")
+        # Byte-safe and aware of a block list (the shape Obsidian's property editor writes).
+        return note_writer._drop_frontmatter_key(text, "people")
     return set_frontmatter(text, {"people": names})
 
 

@@ -349,11 +349,14 @@ def render(f: Facts, sources: list[str], *, lecture: bool = False) -> str:
 
 
 def people(f: Facts, sources: list[str]) -> list[str]:
-    """The names for the note's `people:` property: only ones whose quote was found."""
+    """The names for the note's `people:` property, which `find_notes` filters on: only ones
+    whose quote was found AND whose name itself was said or typed. The quote alone is not
+    enough: the model writes the name, and any found quote would carry any name in."""
     out, seen = [], set()
     for p in f.people if f.valid else []:
         key = p["name"].casefold()
-        if key not in seen and lines.status(p.get("quote", ""), sources) != "unconfirmed":
+        if (key not in seen and lines.status(p.get("quote", ""), sources) != "unconfirmed"
+                and lines.status(p["name"], sources) == "confirmed"):
             seen.add(key)
             out.append(p["name"])
     return out
