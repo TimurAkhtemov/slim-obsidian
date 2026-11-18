@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .config import DB_PATH
 
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 SCHEMA = """
 CREATE TABLE sources (
@@ -16,7 +16,9 @@ CREATE TABLE sources (
     type         TEXT,           -- frontmatter `type:`
     authored_at  TEXT,           -- frontmatter `date:`, else `created_time:`
     current_hash TEXT NOT NULL,  -- content hash is identity; path is an attribute
-    deleted      INTEGER NOT NULL DEFAULT 0
+    deleted      INTEGER NOT NULL DEFAULT 0,
+    people       TEXT,           -- frontmatter `people:`, a JSON array
+    topics       TEXT            -- frontmatter `topics:`, a JSON array
 );
 
 CREATE TABLE fragments (
@@ -102,6 +104,12 @@ MIGRATIONS = {
     ALTER TABLE sources DROP COLUMN last_ingested_at;
     ALTER TABLE fragments DROP COLUMN start_line;
     ALTER TABLE fragments DROP COLUMN end_line;
+    """,
+    # v13: what the copilot filters notes by. JSON arrays of strings, NULL when the note
+    # declares none; ingest fills them, also for a note whose content has not changed.
+    13: """
+    ALTER TABLE sources ADD COLUMN people TEXT;
+    ALTER TABLE sources ADD COLUMN topics TEXT;
     """,
 }
 

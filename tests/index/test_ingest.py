@@ -141,14 +141,17 @@ def test_draft_exclusion_is_narrow_to_the_managed_location(tmp_path):
 
 # --- the index keeps three frontmatter facts and invents none ---------------------------------
 
-def test_source_fields_keeps_only_the_three_facts():
-    """Title, type and date; anything else a note declares is Obsidian's business, so it must
-    not silently reappear as a source column."""
+def test_source_fields_keeps_only_the_five_facts():
+    """Title, type, date, people and topics: what the copilot filters notes by. Anything else a
+    note declares is Obsidian's business, so it must not silently reappear as a source column."""
     from slim.index import ingest as ingest_mod
     out = ingest_mod.source_fields({
         "title": "A", "type": "journal", "date": "2026-07-22",
-        "topics": ["work"], "tags": ["idea"], "origin": "recorded"})
-    assert out == {"title": "A", "type": "journal", "authored_at": "2026-07-22"}
+        "topics": ["work"], "people": "Dana Reyes", "tags": ["idea"], "origin": "recorded"})
+    assert out == {"title": "A", "type": "journal", "authored_at": "2026-07-22",
+                   "people": '["Dana Reyes"]', "topics": '["work"]'}
+    bare = ingest_mod.source_fields({"title": "A", "topics": [], "people": ""})
+    assert bare["people"] is None and bare["topics"] is None
 
 
 def test_authored_at_falls_back_to_created_time():
@@ -280,3 +283,118 @@ def test_notes_in_a_journal_folder_are_ordinary_notes(tmp_path):
         ("journal", "2026-08-01")}
     hits = con.execute("SELECT count(*) FROM fragments_fts WHERE fragments_fts MATCH 'harbour'")
     assert hits.fetchone()[0] == 2
+
+
+# --- people, topics and confirmed facts ------------------------------------------------------
+
+import json
+
+T = "Hi, this is Dana Reyes, I'm the recruiter. The base is one fifty to one seventy."
+FACTS_NOTE = '''---
+title: "Recruiter call"
+type: meeting-note
+date: 2026-03-02
+topics: [pay, onsite]
+people: [Dana Reyes]
+origin: recorded
+---
+
+````slim-meeting
+<!-- slim:summary prompt="facts-v1" -->
+## Facts
+
+### People
+- Dana Reyes — recruiter <!--q this is dana reyes i'm the recruiter -->
+
+### Numbers
+- Signing bonus: 40k *(unconfirmed)* <!--q signing bonus of forty thousand -->
+- Onsite: Austin <!--q onsite is in austin -->
+
+### Terms
+- Margin: $2/||w||$ *(from screenshot)* <!--q screenshot -->
+
+### I owe
+- a line the owner typed
+
+### Other
+- Tone was warm
+<!-- /slim:summary -->
+
+## Notes
+
+Onsite is in Austin.
+
+## Transcript
+
+''' + T + "\n````\n"
+
+
+def _put(vault, rel, text):
+    f = vault / rel
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text, encoding="utf-8")
+    return f
+
+
+def test_ingest_stores_people_and_topics(con, vault):
+    _put(vault, "Notes/a/x.md",
+         "---\ntitle: x\ntopics: [pay, onsite]\npeople: [Dana Reyes]\n---\nbody\n")
+    ingest(con, vault)
+    row = con.execute("SELECT people, topics FROM sources WHERE path = 'Notes/a/x.md'").fetchone()
+    assert json.loads(row["people"]) == ["Dana Reyes"]
+    assert json.loads(row["topics"]) == ["pay", "onsite"]
+    plain = con.execute("SELECT people, topics FROM sources WHERE path LIKE '%note.md'").fetchone()
+    assert plain["people"] is None and plain["topics"] is None
+
+
+def test_unchanged_note_backfills_new_fields_without_a_new_id(con, vault):
+    """The migration adds empty columns and ingest skips an unchanged file, so the fields of a
+    note that has not changed are filled where the skip happens, keeping its id."""
+    _put(vault, "Notes/a/x.md", "---\ntitle: x\ntopics: [pay]\n---\nbody\n")
+    ingest(con, vault)
+    before = con.execute("SELECT id FROM sources WHERE path = 'Notes/a/x.md'").fetchone()["id"]
+    frags = con.execute("SELECT id FROM fragments ORDER BY id").fetchall()
+    con.execute("UPDATE sources SET topics = NULL")
+    con.commit()
+    stats = ingest(con, vault)
+    row = con.execute("SELECT id, topics FROM sources WHERE path = 'Notes/a/x.md'").fetchone()
+    assert json.loads(row["topics"]) == ["pay"] and row["id"] == before
+    assert stats["unchanged"] == 2 and stats["edited"] == 0
+    assert con.execute("SELECT id FROM fragments ORDER BY id").fetchall() == frags
+
+
+def test_confirmed_facts_are_one_searchable_fragment(con, vault):
+    _put(vault, "Notes/a/rec.md", FACTS_NOTE)
+    ingest(con, vault)
+    ingest(con, vault)
+    rows = con.execute("SELECT text, seq FROM fragments WHERE heading_path = 'Facts'").fetchall()
+    assert len(rows) == 1
+    # The transcript and the owner's typed notes both confirm; a screenshot fact is indexed.
+    assert rows[0]["text"] == ("People: Dana Reyes — recruiter\nNumbers: Onsite: Austin\n"
+                               "Terms: Margin: $2/||w||$")
+    last = con.execute("SELECT max(seq) FROM fragments f JOIN sources s ON s.id = f.source_id "
+                       "WHERE s.path = 'Notes/a/rec.md'").fetchone()[0]
+    assert rows[0]["seq"] == last
+    hits = con.execute("SELECT count(*) FROM fragments_fts WHERE fragments_fts MATCH "
+                       "'\"margin\"'").fetchone()[0]
+    assert hits == 1
+    for kept_out in ("Signing bonus", "Tone was warm", "a line the owner typed"):
+        assert con.execute("SELECT count(*) FROM fragments WHERE text LIKE ?",
+                           (f"%{kept_out}%",)).fetchone()[0] == 0, kept_out
+
+
+def test_a_quote_is_not_confirmed_by_the_note_s_own_frontmatter(con, vault):
+    """`people:` and the title are SLIM's own writing; only what was said or typed confirms."""
+    _put(vault, "Notes/a/rec.md", FACTS_NOTE.replace(
+        "<!--q onsite is in austin -->", "<!--q recruiter call -->"))
+    ingest(con, vault)
+    text = con.execute("SELECT text FROM fragments WHERE heading_path = 'Facts'").fetchone()[0]
+    assert "Onsite" not in text
+
+
+def test_old_summary_is_still_not_indexed(con, vault):
+    _put(vault, "Notes/a/rec.md", FACTS_NOTE.replace("## Facts", "## Summary"))
+    ingest(con, vault)
+    assert con.execute("SELECT count(*) FROM fragments WHERE heading_path = 'Facts'").fetchone()[0] == 0
+    assert con.execute("SELECT count(*) FROM fragments WHERE text LIKE '%recruiter <!--q%'"
+                       ).fetchone()[0] == 0

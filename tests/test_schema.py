@@ -165,11 +165,12 @@ def test_v12_drops_dead_columns_and_source_versions(tmp_path):
     path = tmp_path / "v11.db"
     _v11_database(path)
     con = db.connect(path)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == 12
+    assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
     tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert "source_versions" not in tables
     cols = {r[1] for r in con.execute("PRAGMA table_info(sources)")}
-    assert cols == {"id", "path", "title", "type", "authored_at", "current_hash", "deleted"}
+    assert cols == {"id", "path", "title", "type", "authored_at", "current_hash", "deleted",
+                    "people", "topics"}
     fcols = {r[1] for r in con.execute("PRAGMA table_info(fragments)")}
     assert fcols == {"id", "source_id", "content_hash", "seq", "heading_path", "text"}
     # data survives
@@ -254,3 +255,37 @@ def test_compact_leaves_no_deleted_text_in_the_files(tmp_path):
     for f in (path, path.with_name("c.db-wal")):
         if f.exists():
             assert marker.encode() not in f.read_bytes(), f.name
+
+
+def test_v13_adds_people_and_topics_and_keeps_every_source(tmp_path):
+    """A v12 brain keeps its source ids, fragments and embeddings: saved chats are keyed on the
+    ids. The new columns start empty and the next ingest fills them."""
+    path = tmp_path / "v12.db"
+    con = sqlite3.connect(path)
+    con.executescript("""
+        CREATE TABLE sources (id TEXT PRIMARY KEY, path TEXT UNIQUE NOT NULL, title TEXT,
+            type TEXT, authored_at TEXT, current_hash TEXT NOT NULL,
+            deleted INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE fragments (id INTEGER PRIMARY KEY,
+            source_id TEXT NOT NULL REFERENCES sources(id), content_hash TEXT NOT NULL,
+            seq INTEGER NOT NULL, heading_path TEXT, text TEXT NOT NULL);
+        CREATE TABLE embeddings (
+            fragment_id INTEGER PRIMARY KEY REFERENCES fragments(id) ON DELETE CASCADE,
+            content_hash TEXT NOT NULL, vector BLOB NOT NULL);
+        INSERT INTO sources VALUES ('s1', 'Notes/a.md', 'A', 'lecture', '2026-08-01', 'h1', 0);
+        INSERT INTO fragments VALUES (1, 's1', 'h1', 0, '', 'hello');
+        INSERT INTO embeddings VALUES (1, 'h1', x'00');
+        PRAGMA user_version = 12;
+    """)
+    con.close()
+
+    con = db.connect(path)
+    assert con.execute("PRAGMA user_version").fetchone()[0] == 13 == db.SCHEMA_VERSION
+    assert tuple(con.execute("SELECT * FROM sources").fetchone()) == (
+        "s1", "Notes/a.md", "A", "lecture", "2026-08-01", "h1", 0, None, None)
+    assert con.execute("SELECT text FROM fragments WHERE source_id = 's1'").fetchone()[0] == "hello"
+    assert con.execute("SELECT count(*) FROM embeddings").fetchone()[0] == 1
+    assert con.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    fresh = db.connect(tmp_path / "fresh.db")
+    assert ([r[1] for r in fresh.execute("PRAGMA table_info(sources)")]
+            == [r[1] for r in con.execute("PRAGMA table_info(sources)")])

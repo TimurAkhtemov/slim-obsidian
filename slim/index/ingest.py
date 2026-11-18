@@ -9,6 +9,7 @@ Idempotent: re-running over an unchanged vault writes nothing.
 """
 
 import hashlib
+import json
 import os
 import sqlite3
 import uuid
@@ -16,7 +17,8 @@ from pathlib import Path
 
 from .chunk import chunk_markdown, source_text
 from ..config import EXCLUDED_DIRS, EXCLUDED_TOP, VAULT
-from ..vault.frontmatter import parse_frontmatter
+from ..vault import facts
+from ..vault.frontmatter import body_after_frontmatter, parse_frontmatter
 
 
 class IngestError(RuntimeError):
@@ -90,27 +92,51 @@ def source_file(path: str, *, vault: Path = VAULT) -> Path:
     return target
 
 
+def _names(value) -> str | None:
+    """A frontmatter list as the JSON the index stores; a scalar is a list of one."""
+    items = value if isinstance(value, list) else [value]
+    items = [str(v).strip() for v in items if v is not None and str(v).strip()]
+    return json.dumps(items, ensure_ascii=False) if items else None
+
+
+FIELDS = ("title", "type", "authored_at", "people", "topics")
+
+
 def source_fields(fm: dict) -> dict:
-    """The three frontmatter facts the index keeps: the note's title, its `type:`, and the date
-    it was written (`date:`, else `created_time:`). Everything else a note declares is for
-    Obsidian, not retrieval."""
+    """The five frontmatter facts the index keeps, which are what the copilot can list notes
+    by: the title, the `type:`, the date it was written (`date:`, else `created_time:`), and
+    the `people:` and `topics:` it names. Everything else a note declares is for Obsidian."""
     return {
         "title": fm.get("title") or None,
         "type": fm.get("type") or None,
         "authored_at": fm.get("date") or fm.get("created_time") or None,
+        "people": _names(fm.get("people")),
+        "topics": _names(fm.get("topics")),
     }
 
 
 def write_fragments(con: sqlite3.Connection, source_id: str, content_hash: str, text: str):
-    # A recorded note carries a DERIVED summary above its transcript. Strip that fenced block
+    # A recorded note carries a DERIVED section above its transcript. Strip that fenced block
     # before chunking so SLIM never indexes its own opinion as evidence.
-    text = source_text(text)
+    note, text = text, source_text(text)
     con.execute("DELETE FROM fragments WHERE source_id = ?", (source_id,))
+    seq = -1
     for frag in chunk_markdown(text):
+        seq = frag.seq
         con.execute(
             "INSERT INTO fragments (source_id, content_hash, seq, heading_path, text) "
             "VALUES (?, ?, ?, ?, ?)",
             (source_id, content_hash, frag.seq, frag.heading_path, frag.text))
+    # The one exception: a fact whose quote code finds in what was said or typed (or that was
+    # read from a screenshot) is indexed, as one fragment. Checked here from the note's text
+    # alone, never from a mark in it, so a re-ingest reproduces it and an unconfirmed fact or
+    # the free section never becomes evidence. The frontmatter is SLIM's writing, not a source.
+    checked = facts.indexable(note, [body_after_frontmatter(text)])
+    if checked:
+        con.execute(
+            "INSERT INTO fragments (source_id, content_hash, seq, heading_path, text) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (source_id, content_hash, seq + 1, facts.HEADING.lstrip("# "), checked))
 
 
 def ingest_note(con: sqlite3.Connection, vault: Path, rel_path: str, *,
@@ -175,6 +201,12 @@ def _sync_file(con: sqlite3.Connection, f: Path, rel: str, stats: dict, *,
 
     row = con.execute("SELECT * FROM sources WHERE path = ?", (rel,)).fetchone()
     if row and row["current_hash"] == content_hash and not row["deleted"]:
+        # The content is unchanged, but a column added since this row was written is empty
+        # until someone fills it; the row is refreshed in place, its id and fragments kept.
+        if any(row[k] != fields[k] for k in FIELDS):
+            con.execute(
+                "UPDATE sources SET title=:title, type=:type, authored_at=:authored_at, "
+                "people=:people, topics=:topics WHERE id=:id", {**fields, "id": row["id"]})
         stats["unchanged"] += 1
         return row["id"]
 
@@ -182,7 +214,7 @@ def _sync_file(con: sqlite3.Connection, f: Path, rel: str, stats: dict, *,
         source_id = row["id"]
         con.execute(
             "UPDATE sources SET title=:title, type=:type, authored_at=:authored_at, "
-            "current_hash=:h, deleted=0 WHERE id=:id",
+            "people=:people, topics=:topics, current_hash=:h, deleted=0 WHERE id=:id",
             {**fields, "h": content_hash, "id": source_id})
         stats["edited"] += 1
     else:
@@ -197,7 +229,8 @@ def _sync_file(con: sqlite3.Connection, f: Path, rel: str, stats: dict, *,
             source_id = match["id"]
             con.execute(
                 "UPDATE sources SET path=:path, title=:title, type=:type, "
-                "authored_at=:authored_at, deleted=0 WHERE id=:id",
+                "authored_at=:authored_at, people=:people, topics=:topics, deleted=0 "
+                "WHERE id=:id",
                 {**fields, "path": rel, "id": source_id})
             stats["renamed"] += 1
             if verbose:
@@ -205,8 +238,8 @@ def _sync_file(con: sqlite3.Connection, f: Path, rel: str, stats: dict, *,
             return source_id  # content unchanged: fragments still valid
         source_id = str(uuid.uuid4())
         con.execute(
-            "INSERT INTO sources (id, path, title, type, authored_at, current_hash) "
-            "VALUES (:id, :path, :title, :type, :authored_at, :h)",
+            "INSERT INTO sources (id, path, title, type, authored_at, people, topics, "
+            "current_hash) VALUES (:id, :path, :title, :type, :authored_at, :people, :topics, :h)",
             {**fields, "id": source_id, "path": rel, "h": content_hash})
         stats["new"] += 1
 
