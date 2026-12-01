@@ -391,16 +391,22 @@ def _stats(timings: dict, reason: str | None, model: str, num_ctx: int, content,
 def chat_stream(messages: list[dict], model: str | None = None,
                 num_ctx: int = RESIDENT_CTX, temperature: float = 0.0,
                 num_predict: int = 1024, timeout: int = 600, think: bool = False,
-                on_delta=None, on_thinking=None, schema: dict | None = None) -> tuple[str, dict]:
+                on_delta=None, on_thinking=None, schema: dict | None = None,
+                top_p: float | None = None, top_k: int | None = None,
+                presence_penalty: float | None = None) -> tuple[str, dict]:
     """Streaming twin of chat(): same bounds and stats, with optional diagnostics.
 
     `on_delta(chunk)` fires per content chunk as it decodes; the full (content, stats)
     tuple returns when the stream completes. `on_thinking(chunk)` is opt-in, for the one UI
     that exposes the model's reasoning. A schema may be supplied by a caller that treats
-    deltas as diagnostics and parses only the completed JSON.
+    deltas as diagnostics and parses only the completed JSON. `top_p`, `top_k` and
+    `presence_penalty` go to the server only when given, as `chat_tools` sends them.
     """
     body = _body(messages, model=model, think=think, temperature=temperature,
                  num_predict=num_predict, schema=schema, stream=True)
+    body.update({name: value for name, value in
+                 (("top_p", top_p), ("top_k", top_k), ("presence_penalty", presence_penalty))
+                 if value is not None})
     content, thinking_chars, timings, reason = _stream(body, model or MODEL, timeout, on_delta, on_thinking)
     return content, _stats(timings, reason, model or MODEL, num_ctx, content, thinking_chars)
 

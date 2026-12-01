@@ -72,6 +72,15 @@ def test_chat_stream_sends_think_false_when_the_caller_says_nothing(monkeypatch)
     assert sent[0]["chat_template_kwargs"] == {"enable_thinking": False}
 
 
+def test_chat_stream_sends_sampling_only_when_given(monkeypatch):
+    reply = _event({"choices": [{"delta": {"content": "ok"}, "finish_reason": "stop"}]})
+    sent = _capture(monkeypatch, reply)
+    llm.chat_stream([{"role": "user", "content": "q"}])
+    llm.chat_stream([{"role": "user", "content": "q"}], top_p=0.95, top_k=20, presence_penalty=1.5)
+    assert not {"top_p", "top_k", "presence_penalty"} & sent[0].keys()
+    assert (sent[1]["top_p"], sent[1]["top_k"], sent[1]["presence_penalty"]) == (0.95, 20, 1.5)
+
+
 # --- a call with tools: the server's prompt, raw and streamed ---------------------------------------
 
 PROMPT = "<|im_start|>system\n# Tools ... <|im_start|>assistant\n<think>\n\n</think>\n\n"
