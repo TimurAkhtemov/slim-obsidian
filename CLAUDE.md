@@ -55,7 +55,9 @@ audio  ->  transcript  ->  LABEL  ->  FILE  ->  INDEX  ->  TALK
    - **The derived section is SLIM's notes, not a summary or a fact list** (`capture/notes.py`):
      the owner chats with a recording and never read its summary. One plain thinking call writes
      Markdown in the model's own words, its shape and length its choice. A fixed, quote-checked
-     form gave lectures lists nobody could study from (2026-12-01). The notes (`notes-v1`) may fill
+     form gave lectures lists nobody could study from (2026-12-01). Left unasked, the model often
+     wrote unbroken prose, so the prompt asks for topic headings, bullets and bold where the notes
+     run long, and plain lines on a short call (`notes-v2`). The notes may fill
      in what the lecture left thin, so they stay out of the index: SLIM never retrieves its own
      gap-filling as evidence. A failed or cut-off call files the recording without notes, and
      the card's Retry writes them. A note filed with `## Summary` or `## Facts` is still read;

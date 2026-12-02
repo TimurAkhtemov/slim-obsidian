@@ -408,7 +408,7 @@ def test_the_note_holds_the_model_s_notes_verbatim(tmp_path, monkeypatch):
                                  declared_type="meeting-note", title="T", when=NOW,
                                  vault=tmp_path)
     body = (tmp_path / out["note"]).read_text(encoding="utf-8")
-    assert ('<!-- slim:summary prompt="notes-v1" -->\n## SLIM notes\n\n' + NOTES_MD
+    assert ('<!-- slim:summary prompt="notes-v2" -->\n## SLIM notes\n\n' + NOTES_MD
             + "\n<!-- /slim:summary -->\n") in body
     assert "people" not in parse_frontmatter(body)[0]
     assert out["summary"] == NOTES_MD

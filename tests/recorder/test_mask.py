@@ -319,7 +319,7 @@ SUM = (f"<!-- slim:summary prompt=\"record-v2\" -->\n## Summary\n\nMail {EMAIL} 
 TR = f"## Transcript\n\n**Me:** my number is {SSN}.\n"
 # SLIM's notes as the notes call writes them: LaTeX (backslashes, pipes, braces) and a code fence,
 # none of which a splice may touch.
-SLIM_NOTES = ('<!-- slim:summary prompt="notes-v1" -->\n## SLIM notes\n\n### Kernels\n\n'
+SLIM_NOTES = ('<!-- slim:summary prompt="notes-v2" -->\n## SLIM notes\n\n### Kernels\n\n'
               r"The margin is $\frac{2}{\|w\|}$, and" "\n\n"
               r"$$K(x, z) = \exp\left(-\gamma \|x - z\|^2\right)$$" "\n\n"
               "```python\nprint('a\\tb')  # {not: a placeholder}\n```\n\n"

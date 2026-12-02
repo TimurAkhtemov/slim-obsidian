@@ -665,7 +665,7 @@ def _render(**kw):
     return note_writer.render_note(**args)
 
 
-NEW_BLOCK = '<!-- slim:summary prompt="notes-v1" -->\n## SLIM notes\n\nSome notes.'
+NEW_BLOCK = '<!-- slim:summary prompt="notes-v2" -->\n## SLIM notes\n\nSome notes.'
 OLD_NOTE = _render().replace(
     NEW_BLOCK, '<!-- slim:summary prompt="record-v2" -->\n## Summary\n\nAn old overview.')
 FACTS_NOTE = _render().replace(
@@ -676,7 +676,7 @@ def test_new_recording_writes_the_notes_heading_and_no_people():
     from slim.capture import notes
     md = "A short call.\n\n## What was agreed\n- $x^2$ stays"
     text = _render(summary_md=md, asr_model="parakeet")
-    assert f'<!-- slim:summary prompt="notes-v1" -->\n## SLIM notes\n\n{md}\n<!-- /slim:summary -->\n' in text
+    assert f'<!-- slim:summary prompt="notes-v2" -->\n## SLIM notes\n\n{md}\n<!-- /slim:summary -->\n' in text
     assert note_writer.RECORD_PROMPT_VERSION == notes.PROMPT_VERSION
     assert "people:" not in text
     assert "asr_selected" not in text and "transcribed_at" not in text
@@ -710,7 +710,7 @@ def test_notes_round_trip_through_replace():
 @pytest.mark.parametrize("old", [OLD_NOTE, FACTS_NOTE], ids=["summary", "facts"])
 def test_written_notes_replace_an_older_block_and_its_prompt_version(old):
     out = note_writer.replace_review_sections(old, summary_md="New notes.", as_notes=True)
-    assert '<!-- slim:summary prompt="notes-v1" -->\n## SLIM notes\n\nNew notes.\n' in out
+    assert '<!-- slim:summary prompt="notes-v2" -->\n## SLIM notes\n\nNew notes.\n' in out
     for gone in ("record-v2", "facts-v1", "An old overview.", "### Other", "## Facts", "## Summary"):
         assert gone not in out
 
@@ -718,7 +718,7 @@ def test_written_notes_replace_an_older_block_and_its_prompt_version(old):
 def test_a_note_with_no_derived_section_gains_notes():
     bare = _render(summary_md="")
     out = note_writer.replace_review_sections(bare, summary_md="New notes.")
-    assert '<!-- slim:summary prompt="notes-v1" -->\n## SLIM notes\n\nNew notes.\n' in out
+    assert '<!-- slim:summary prompt="notes-v2" -->\n## SLIM notes\n\nNew notes.\n' in out
 
 
 def test_every_heading_is_where_masking_looks():
@@ -730,7 +730,7 @@ def test_every_heading_is_where_masking_looks():
 
 
 def test_prompt_version_names_the_block_a_note_was_written_under():
-    assert note_writer.prompt_version(_render()) == "notes-v1"
+    assert note_writer.prompt_version(_render()) == "notes-v2"
     assert note_writer.prompt_version(FACTS_NOTE) == "facts-v1"
     assert note_writer.prompt_version(OLD_NOTE) == "record-v2"
     assert note_writer.prompt_version(_render(summary_md="")) == ""

@@ -206,7 +206,7 @@ def test_retrying_writes_notes_and_rewrites_only_that_block(tmp_path, monkeypatc
                                        vault=tmp_path)
 
     after = r.note.read_text(encoding="utf-8")
-    assert _block(after) == ('<!-- slim:summary prompt="notes-v1" -->\n## SLIM notes\n\n'
+    assert _block(after) == ('<!-- slim:summary prompt="notes-v2" -->\n## SLIM notes\n\n'
                              "Better notes.\n\n## Kernels\n- The dual form.\n<!-- /slim:summary -->")
     assert after.replace(_block(after), FACTS_BLOCK) == before     # nothing else moved
     assert "\npeople: [Dana Reyes]\n" in after

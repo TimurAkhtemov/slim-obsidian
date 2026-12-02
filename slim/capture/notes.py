@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from .. import llm, trace
 from ..config import OWNER
 
-PROMPT_VERSION = "notes-v1"
+PROMPT_VERSION = "notes-v2"
 
 # Thinking and the notes share this cap; a cut reply is refused, never filed.
 NUM_PREDICT = 16384
@@ -47,6 +47,14 @@ The transcript is machine-made and mishears names and terms. Prefer the spelling
 typed notes. Correct a misheard name, term or acronym only when you are sure what was meant, and
 never guess what an acronym stands for. Copy bracketed placeholders such as [SSN] exactly as they
 are.
+
+Format the notes so they read at a glance. When they run long enough to need it, split them
+into parts under short ### headings that say what each part holds. A part that draws the
+recording together, such as "Key takeaways", is welcome where it adds something the parts above
+don't; what to avoid is a fixed set of sections that every note gets. Use bullets or numbered
+steps for lists, sequences and comparisons, **bold** a key term where it is first explained, and
+use a table where several things are compared on the same points. Notes of a few lines, as on a
+short call, are plain lines: no heading and no bold label in front of each line.
 
 Reply with Markdown only, using $...$ and $$...$$ for math. Do not open with a title or a heading
 that repeats the recording's name."""

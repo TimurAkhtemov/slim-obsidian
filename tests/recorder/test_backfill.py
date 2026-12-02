@@ -12,7 +12,7 @@ from slim.recorder import backfill, note as note_writer, state
 NOTES = "- typed by the owner, with a trailing break  \n- Onsite is in Austin"
 TRANSCRIPT = "**Them:** Hi, this is Dana Reyes, the recruiter.\n\n**Me:** I'll send the references."
 WRITTEN = "A recruiter call about the onsite.\n\n## Next\n- References go out this week."
-NEW_BLOCK = f'<!-- slim:summary prompt="notes-v1" -->\n## SLIM notes\n\n{WRITTEN}\n{SUMMARY_CLOSE}'
+NEW_BLOCK = f'<!-- slim:summary prompt="notes-v2" -->\n## SLIM notes\n\n{WRITTEN}\n{SUMMARY_CLOSE}'
 FACTS = "### People\n- Dana Reyes — recruiter <!--q this is dana reyes -->"
 # Written by earlier versions and read by no code; the backfill drops them as it passes.
 DEAD = ("asr_selected: false\n", "index_terms: [a, b]\n", "authority: evidence\n",
