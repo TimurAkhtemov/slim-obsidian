@@ -12,12 +12,14 @@ PROMPT_VERSION = "notes-v1"
 
 # Thinking and the notes share this cap; a cut reply is refused, never filed.
 NUM_PREDICT = 16384
-NOTES_CHARS = 4000
+# A bound on runaway input, not a budget: an overlong prompt is refused as ctx_saturated.
+NOTES_CHARS = 40000
 INSTRUCTIONS_CHARS = 500
 
 # Code knows whether the transcript marks who spoke; a prompt rule alone did not stop the model
 # attributing statements on an unmarked one.
 _MARKED = re.compile(r"^\*\*(Me|Them):\*\*", re.M)
+# Mirrors index/chunk.py SUMMARY_OPEN / SUMMARY_CLOSE: capture may not import index.
 _FENCE = re.compile(r"^<!-- /?slim:summary[^\n]*-->[ \t]*$", re.M)
 
 SYSTEM = f"""You write {OWNER}'s notes on a recording, for them to study from or remember it by later.

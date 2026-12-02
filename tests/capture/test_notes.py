@@ -119,3 +119,12 @@ def test_a_reply_of_only_fence_markers_is_invalid(fake):
 def test_fence_markers_around_notes_are_stripped(fake):
     fake("<!-- slim:summary model=x -->\nThe notes.\n<!-- /slim:summary -->")
     assert notes.write(T).markdown == "The notes."
+
+
+def test_a_long_lecture_s_typed_notes_reach_the_model_whole(fake):
+    seen = fake()
+    typed = "".join(f"line {i:05d} of what they typed\n" for i in range(400))[:10_000].strip() + " END"
+    assert len(typed) >= 10_000
+    notes.write(T, notes=typed)
+    (messages, _), = seen["calls"]
+    assert typed in messages[-1]["content"]
