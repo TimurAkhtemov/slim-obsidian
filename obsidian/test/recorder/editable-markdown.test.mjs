@@ -137,3 +137,41 @@ test("the list serializer adds nothing to a fact's line", () => {
   ]);
   assert.equal(markdownFromEditable(root), "- Dana Reyes\n- typed by the owner");
 });
+
+test("a table in SLIM's notes survives an edit as the same pipe table", () => {
+  // The model writes tables; with no case for one, the first keystroke in "Edit SLIM notes"
+  // ran its cells together into one line of text.
+  const table = [
+    "| Term | Meaning | n |",
+    "| --- | :---: | ---: |",
+    "| margin | $2/w$ | 1 |",
+    "| either | a \\| b | 2 |",
+  ].join("\n");
+  const md = `Before.\n\n${table}`;
+  const cell = (tag, kids, style) => domEl(tag, { attrs: style ? { style } : {} }, kids);
+  const row = (tag, cells) => domEl("tr", {}, [domText("\n"),
+    ...cells.flatMap(([kids, style]) => [cell(tag, kids, style), domText("\n")])]);
+  const paragraph = domEl("p", {}, [domText("Before.")]);
+  const root = domEl("div", {}, [
+    paragraph, domText("\n"),
+    domEl("table", {}, [domText("\n"),
+      domEl("thead", {}, [domText("\n"), row("th", [
+        [[domText("Term")]], [[domText("Meaning")], "text-align: center;"],
+        [[domText("n")], "text-align: right;"]]), domText("\n")]),
+      domText("\n"),
+      domEl("tbody", {}, [domText("\n"),
+        row("td", [[[domText("margin")]],
+          [[domEl("span", { cls: "math math-inline" }, [domEl("mjx-container")])], "text-align: center;"],
+          [[domText("1")], "text-align: right;"]]),
+        domText("\n"),
+        row("td", [[[domText("either")]], [[domText("a | b")], "text-align: center;"],
+          [[domText("2")], "text-align: right;"]]),
+        domText("\n")]),
+      domText("\n")]),
+  ]);
+  stampSourceAtoms(root, md);
+  assert.equal(markdownFromEditable(root), md);
+  // An edit elsewhere in the block leaves the table as it was.
+  paragraph.childNodes[0].nodeValue = "Before, edited.";
+  assert.equal(markdownFromEditable(root), `Before, edited.\n\n${table}`);
+});

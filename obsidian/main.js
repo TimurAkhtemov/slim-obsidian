@@ -3897,6 +3897,7 @@ var require_meeting_note = __commonJS({
     var DRAFT_SUFFIX = ".slim-draft.md";
     var DRAFT_FOLDER = "Notes/_unfiled";
     var EMPTY_MEETING_BLOCK = "````slim-meeting\n\n````\n\n";
+    var SUMMARY_CLOSE = "<!-- /slim:summary -->";
     var TYPES = [
       ["meeting-note", "Meeting"],
       ["lecture", "Lecture"],
@@ -3940,8 +3941,10 @@ var require_meeting_note = __commonJS({
         }
       }
       const summaryMatch = managed.match(/<!-- slim:summary[^\n]*-->\s*\n## (?:SLIM notes|Facts|Summary)\s*\n([\s\S]*?)\n<!-- \/slim:summary -->/);
-      const notesMatch = managed.match(/(?:^|\n)## Notes\s*\n([\s\S]*?)(?=\n## Transcript\s*(?:\n|$))/);
-      const transcriptMatch = managed.match(/(?:^|\n)## Transcript\s*\n([\s\S]*)$/);
+      const closeAt = managed.indexOf(SUMMARY_CLOSE);
+      const afterSummary = closeAt >= 0 ? managed.slice(closeAt + SUMMARY_CLOSE.length) : managed;
+      const notesMatch = afterSummary.match(/(?:^|\n)## Notes\s*\n([\s\S]*?)(?=\n## Transcript\s*(?:\n|$))/);
+      const transcriptMatch = afterSummary.match(/(?:^|\n)## Transcript\s*\n([\s\S]*)$/);
       return {
         frontmatter,
         summary: summaryMatch ? summaryMatch[1].trim() : "",
@@ -5498,7 +5501,7 @@ var require_render2 = __commonJS({
         const facts = [];
         if (metrics.transcript_words != null) facts.push(`${metrics.transcript_words} words`);
         if (metrics.transcription_seconds != null) facts.push(`transcribed in ${Number(metrics.transcription_seconds).toFixed(1)}s`);
-        if (metrics.summary_output_tokens != null) facts.push(`${metrics.summary_output_tokens} summary tokens`);
+        if (metrics.summary_output_tokens != null) facts.push(`${metrics.summary_output_tokens} notes tokens`);
         if (metrics.summary_decode_tok_s != null) facts.push(`${metrics.summary_decode_tok_s} tok/s`);
         const activity = w.createEl("details", { cls: "slim-thinking" });
         const activitySummary = activity.createEl("summary");
@@ -5650,6 +5653,22 @@ var require_editable_markdown = __commonJS({
       if (tag === "a") return `[${inner}](${node.getAttribute("href") || ""})`;
       return inner;
     }
+    function tableMarkdown(table) {
+      const elements = (node) => Array.from(node.children || []);
+      const tagOf = (node) => String(node.tagName || "").toLowerCase();
+      const rows = elements(table).flatMap((part) => tagOf(part) === "tr" ? [part] : elements(part)).filter((row) => tagOf(row) === "tr");
+      if (!rows.length) return "";
+      const cell = (node) => inlineMarkdown(node).trim().replace(/\n/g, "<br>").replace(/(?<!\\)\|/g, "\\|");
+      const line = (row) => `| ${elements(row).map(cell).join(" | ")} |`;
+      const align = (node) => {
+        const attr = (name) => typeof node.getAttribute === "function" ? node.getAttribute(name) : null;
+        const style = String(attr("style") || "").match(/text-align:\s*(left|center|right)/);
+        const side = attr("align") || style && style[1] || "";
+        return { left: ":---", center: ":---:", right: "---:" }[side] || "---";
+      };
+      const [head, ...body] = rows;
+      return [line(head), `| ${elements(head).map(align).join(" | ")} |`, ...body.map(line)].join("\n");
+    }
     function markdownFromEditable(root) {
       const list = (node, depth) => {
         const ordered = String(node.tagName || "").toLowerCase() === "ol";
@@ -5679,6 +5698,7 @@ var require_editable_markdown = __commonJS({
 ${node.textContent || ""}
 \`\`\``;
         if (tag === "hr") return "---";
+        if (tag === "table") return tableMarkdown(node);
         return inlineMarkdown(node).trimEnd();
       };
       return Array.from(root && root.children || []).map(block).filter((part) => part.trim()).join("\n\n").trim();

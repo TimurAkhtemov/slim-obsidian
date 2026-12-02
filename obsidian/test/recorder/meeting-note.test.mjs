@@ -143,3 +143,18 @@ test("provenance properties are hidden from the Properties view; tags stay", () 
   }
   assert.ok(!rule[1].includes('"tags"') && !rule[1].includes('"people"'));
 });
+
+test("a `## Notes` or `## Transcript` line inside SLIM's notes is SLIM's, never the owner's", () => {
+  // The server reads the owner's section only past the closing marker (note._after_summary);
+  // a card save writes back what this parser called "My notes".
+  const parts = splitMeetingNote([
+    "---", "title: T", "---", "", "````slim-meeting",
+    "<!-- slim:summary prompt=\"notes-v1\" -->", "## SLIM notes", "",
+    "### Plan", "- ship it", "## Notes", "- the model's own heading", "## Transcript", "- and another",
+    "<!-- /slim:summary -->", "", "## Notes", "", "- what the owner typed", "",
+    "## Transcript", "Words.", "````", "",
+  ].join("\n"));
+  assert.equal(parts.notes, "- what the owner typed");
+  assert.equal(parts.transcript, "Words.");
+  assert.match(parts.summary, /- the model's own heading/);
+});

@@ -60,6 +60,29 @@ function inlineMarkdown(node) {
   return inner;
 }
 
+/* A rendered table as a GFM pipe table: header row, a `---` separator carrying each column's
+ * alignment, then the rows. The model writes tables in SLIM's notes, and with no case here the
+ * first keystroke in the editor ran every cell together. Like a list, it comes back in one
+ * spelling (`| a | b |`), not necessarily the bytes it was written in. */
+function tableMarkdown(table) {
+  const elements = (node) => Array.from(node.children || []);
+  const tagOf = (node) => String(node.tagName || "").toLowerCase();
+  const rows = elements(table).flatMap((part) => (tagOf(part) === "tr" ? [part] : elements(part)))
+    .filter((row) => tagOf(row) === "tr");
+  if (!rows.length) return "";
+  // A pipe inside a cell is escaped; one a stamped source already escaped is left alone.
+  const cell = (node) => inlineMarkdown(node).trim().replace(/\n/g, "<br>").replace(/(?<!\\)\|/g, "\\|");
+  const line = (row) => `| ${elements(row).map(cell).join(" | ")} |`;
+  const align = (node) => {
+    const attr = (name) => (typeof node.getAttribute === "function" ? node.getAttribute(name) : null);
+    const style = String(attr("style") || "").match(/text-align:\s*(left|center|right)/);
+    const side = attr("align") || (style && style[1]) || "";
+    return { left: ":---", center: ":---:", right: "---:" }[side] || "---";
+  };
+  const [head, ...body] = rows;
+  return [line(head), `| ${elements(head).map(align).join(" | ")} |`, ...body.map(line)].join("\n");
+}
+
 function markdownFromEditable(root) {
   const list = (node, depth) => {
     const ordered = String(node.tagName || "").toLowerCase() === "ol";
@@ -90,6 +113,7 @@ function markdownFromEditable(root) {
     }
     if (tag === "pre") return `\`\`\`\n${node.textContent || ""}\n\`\`\``;
     if (tag === "hr") return "---";
+    if (tag === "table") return tableMarkdown(node);
     return inlineMarkdown(node).trimEnd();
   };
   return Array.from((root && root.children) || []).map(block)

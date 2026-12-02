@@ -248,7 +248,7 @@ module.exports = {
     const facts = [];
     if (metrics.transcript_words != null) facts.push(`${metrics.transcript_words} words`);
     if (metrics.transcription_seconds != null) facts.push(`transcribed in ${Number(metrics.transcription_seconds).toFixed(1)}s`);
-    if (metrics.summary_output_tokens != null) facts.push(`${metrics.summary_output_tokens} summary tokens`);
+    if (metrics.summary_output_tokens != null) facts.push(`${metrics.summary_output_tokens} notes tokens`);
     if (metrics.summary_decode_tok_s != null) facts.push(`${metrics.summary_decode_tok_s} tok/s`);
 
     const activity = w.createEl("details", { cls: "slim-thinking" });

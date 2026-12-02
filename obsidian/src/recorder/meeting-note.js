@@ -14,6 +14,7 @@ const DRAFT_SUFFIX = ".slim-draft.md";
 // slim/capture/voicetags.py NAMESPACE + UNFILED, slim/index/ingest.py _DRAFT_PARENT.
 const DRAFT_FOLDER = "Notes/_unfiled";
 const EMPTY_MEETING_BLOCK = "````slim-meeting\n\n````\n\n";
+const SUMMARY_CLOSE = "<!-- /slim:summary -->";   // slim/index/chunk.py SUMMARY_CLOSE
 
 // `meeting-note` is the spelling the imported Notion transcripts carry. A type they PICK is
 // testimony: the pipeline never overrides a declared type, so choosing here removes the whole
@@ -78,8 +79,13 @@ function splitMeetingNote(text) {
   // `## SLIM notes`; a note filed before them carries `## Facts` or `## Summary`: all three are
   // this tab's text (and, on Apply, the text that is sent back unchanged).
   const summaryMatch = managed.match(/<!-- slim:summary[^\n]*-->\s*\n## (?:SLIM notes|Facts|Summary)\s*\n([\s\S]*?)\n<!-- \/slim:summary -->/);
-  const notesMatch = managed.match(/(?:^|\n)## Notes\s*\n([\s\S]*?)(?=\n## Transcript\s*(?:\n|$))/);
-  const transcriptMatch = managed.match(/(?:^|\n)## Transcript\s*\n([\s\S]*)$/);
+  // The owner's notes and the transcript are read only past the closing marker, as the server
+  // does (slim/recorder/note.py _after_summary): SLIM's notes may hold a `## Notes` line of
+  // their own, and a card save writes back what is read here as the owner's.
+  const closeAt = managed.indexOf(SUMMARY_CLOSE);
+  const afterSummary = closeAt >= 0 ? managed.slice(closeAt + SUMMARY_CLOSE.length) : managed;
+  const notesMatch = afterSummary.match(/(?:^|\n)## Notes\s*\n([\s\S]*?)(?=\n## Transcript\s*(?:\n|$))/);
+  const transcriptMatch = afterSummary.match(/(?:^|\n)## Transcript\s*\n([\s\S]*)$/);
   return {
     frontmatter,
     summary: summaryMatch ? summaryMatch[1].trim() : "",
