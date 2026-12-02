@@ -380,3 +380,42 @@ def test_the_managed_block_is_never_indexed(con, vault):
     for kept in ("Onsite is in Austin.", "the base is one fifty"):
         assert con.execute("SELECT count(*) FROM fragments WHERE text LIKE ?",
                            (f"%{kept}%",)).fetchone()[0] >= 1, kept
+
+
+def test_a_facts_fragment_left_by_the_facts_era_goes_at_the_next_ingest(tmp_path, vault):
+    """Indexed while it had facts, a recording kept its `Facts` fragment: its file is unchanged,
+    and ingest skips an unchanged file. The migration makes the next ingest re-chunk it, under
+    the same source id; a note with no such fragment is left as it was."""
+    path = tmp_path / "brain.db"
+    con = db.connect(path)
+    _put(vault, "Notes/a/rec.md", FACTS_NOTE)
+    ingest(con, vault)
+    rec = con.execute("SELECT id, current_hash FROM sources WHERE path = 'Notes/a/rec.md'").fetchone()
+    # What the facts-era ingest added after the note's own fragments, with its embedding.
+    con.execute("INSERT INTO fragments (source_id, content_hash, seq, heading_path, text) "
+                "VALUES (?, ?, 99, 'Facts', '- Signing bonus is zqxfactonly')",
+                (rec["id"], rec["current_hash"]))
+    con.execute("INSERT INTO embeddings (fragment_id, content_hash, vector) "
+                "SELECT id, content_hash, x'00' FROM fragments")
+    other = con.execute("SELECT f.id FROM fragments f JOIN sources s ON s.id = f.source_id "
+                        "WHERE s.path LIKE '%note.md' ORDER BY f.id").fetchall()
+    con.execute("PRAGMA user_version = 13")
+    con.commit()
+    con.close()
+
+    con = db.connect(path)
+    ingest(con, vault)
+    assert con.execute("SELECT count(*) FROM fragments WHERE heading_path = 'Facts'").fetchone()[0] == 0
+    assert con.execute("SELECT count(*) FROM fragments_fts WHERE fragments_fts MATCH '\"zqxfactonly\"'"
+                       ).fetchone()[0] == 0
+    assert con.execute("SELECT count(*) FROM embeddings e LEFT JOIN fragments f "
+                       "ON f.id = e.fragment_id WHERE f.id IS NULL").fetchone()[0] == 0
+    after = con.execute("SELECT id, current_hash FROM sources WHERE path = 'Notes/a/rec.md'").fetchone()
+    assert tuple(after) == tuple(rec)
+    assert con.execute("SELECT count(*) FROM fragments WHERE source_id = ?", (rec["id"],)).fetchone()[0] >= 1
+    # The note that never had facts keeps its fragments and their embeddings.
+    assert con.execute("SELECT f.id FROM fragments f JOIN sources s ON s.id = f.source_id "
+                       "WHERE s.path LIKE '%note.md' ORDER BY f.id").fetchall() == other
+    assert con.execute("SELECT count(*) FROM embeddings WHERE fragment_id IN (%s)"
+                       % ",".join(str(r[0]) for r in other)).fetchone()[0] == len(other)
+    con.close()

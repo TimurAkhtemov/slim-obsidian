@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .chunk import chunk_markdown, source_text
 from ..config import EXCLUDED_DIRS, EXCLUDED_TOP, VAULT
-from ..vault.frontmatter import body_after_frontmatter, parse_frontmatter
+from ..vault.frontmatter import parse_frontmatter
 
 
 class IngestError(RuntimeError):

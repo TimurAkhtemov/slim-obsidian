@@ -280,7 +280,7 @@ def test_v13_adds_people_and_topics_and_keeps_every_source(tmp_path):
     con.close()
 
     con = db.connect(path)
-    assert con.execute("PRAGMA user_version").fetchone()[0] == 13 == db.SCHEMA_VERSION
+    assert con.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
     assert tuple(con.execute("SELECT * FROM sources").fetchone()) == (
         "s1", "Notes/a.md", "A", "lecture", "2026-08-01", "h1", 0, None, None)
     assert con.execute("SELECT text FROM fragments WHERE source_id = 's1'").fetchone()[0] == "hello"

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .config import DB_PATH
 
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 SCHEMA = """
 CREATE TABLE sources (
@@ -110,6 +110,13 @@ MIGRATIONS = {
     13: """
     ALTER TABLE sources ADD COLUMN people TEXT;
     ALTER TABLE sources ADD COLUMN topics TEXT;
+    """,
+    # v14: a recording indexed while it had facts kept its `Facts` fragment, SLIM's own words,
+    # because ingest skips an unchanged file. A blank hash makes the next ingest re-chunk it as
+    # an edit: same source id, its fragments rebuilt without one, their embeddings cascading.
+    14: """
+    UPDATE sources SET current_hash = ''
+    WHERE id IN (SELECT source_id FROM fragments WHERE heading_path = 'Facts');
     """,
 }
 
