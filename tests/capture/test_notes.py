@@ -82,3 +82,40 @@ def test_samples_as_qwen_recommends_for_thinking(fake):
     notes.write(T)
     kw = seen["calls"][0][1]
     assert (kw["temperature"], kw["top_p"], kw["top_k"], kw["presence_penalty"]) == (1.0, 0.95, 20, 1.5)
+
+
+def test_marked_transcript_says_who_spoke_is_marked(fake):
+    seen = fake()
+    notes.write("**Me:** hello\n\n**Them:** hi")
+    (messages, _), = seen["calls"]
+    text = messages[-1]["content"]
+    assert "Who spoke is marked" in text and "NOT marked" not in text
+    assert text.index("Who spoke is marked") < text.index("**Me:** hello")
+
+
+def test_unmarked_transcript_says_nothing_tells_who_said_what(fake):
+    seen = fake()
+    notes.write("We will email the deck tomorrow.", type_tag="meeting")
+    (messages, _), = seen["calls"]
+    text = messages[-1]["content"]
+    assert "NOT marked" in text and "Who spoke is marked" not in text
+    assert text.index("NOT marked") < text.index("filed it as") < text.index("We will email")
+
+
+def test_system_prompt_is_the_evaluated_one_with_the_owner_filled(fake):
+    seen = fake()
+    notes.write(T)
+    (messages, _), = seen["calls"]
+    system = messages[0]["content"]
+    assert "{OWNER}" not in system and "Put each addition on its own line beginning *Added:*" in system
+
+
+def test_a_reply_of_only_fence_markers_is_invalid(fake):
+    fake("<!-- slim:summary model=x -->\n<!-- /slim:summary -->\n")
+    result = notes.write(T)
+    assert result.valid is False and result.markdown == ""
+
+
+def test_fence_markers_around_notes_are_stripped(fake):
+    fake("<!-- slim:summary model=x -->\nThe notes.\n<!-- /slim:summary -->")
+    assert notes.write(T).markdown == "The notes."

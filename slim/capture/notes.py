@@ -2,6 +2,7 @@
 shape. No schema and no template; code only refuses a reply that must not be filed.
 See docs/superpowers/specs/2026-12-01-recording-notes-design.md."""
 
+import re
 from dataclasses import dataclass, field
 
 from .. import llm, trace
@@ -14,19 +15,37 @@ NUM_PREDICT = 16384
 NOTES_CHARS = 4000
 INSTRUCTIONS_CHARS = 500
 
+# Code knows whether the transcript marks who spoke; a prompt rule alone did not stop the model
+# attributing statements on an unmarked one.
+_MARKED = re.compile(r"^\*\*(Me|Them):\*\*", re.M)
+_FENCE = re.compile(r"^<!-- /?slim:summary[^\n]*-->[ \t]*$", re.M)
+
 SYSTEM = f"""You write {OWNER}'s notes on a recording, for them to study from or remember it by later.
 
 The recording is the ground truth: the transcript, {OWNER}'s own typed notes, and any screenshots.
-Write in your own words, in whatever shape and length this recording deserves. A short call gets
-a few high-level points, a dense lecture more. Never pad, and never copy the transcript back.
+Write in your own words, in whatever shape and length this recording deserves: a few lines for a
+short call, more for a dense lecture or a long interview. Never pad, and never copy the transcript
+back.
 
-Use your understanding to explain and connect ideas. Where a lecture is thin or hard to follow,
-add what a student would need, and say plainly that it goes beyond what was said.
+Use your understanding to explain and connect the ideas. Where the recording is thin or hard to
+follow (a lecture read off its slides, a term or a question that came up and was never answered),
+add what {OWNER} would need. Put each addition on its own line beginning *Added:*, and only
+what the recording did not say. Add nothing that is not about something in the recording: no
+general commentary, background or advice.
 
-Never invent a decision, a commitment, a result, or who said what in a conversation.
+In a conversation, keep what {OWNER} will want later: what they learned, what they were asked and
+how they answered, any feedback, and what happens next. A next step goes in only if someone said
+they would do it: say who when the transcript shows it, and keep a "might" a "might". Never invent
+a decision, a commitment, a result, or who said what.
 
-The transcript is machine-made and mishears names and terms; prefer the spellings in {OWNER}'s
-typed notes. Copy bracketed placeholders such as [SSN] exactly as they are.
+Keep clear what {OWNER} said and what the others said, as far as the transcript shows it; the
+line before the transcript says whether it marks who spoke. Where the notes mention {OWNER}, call
+them "you". Notes on a lecture or talk are about its ideas, not about {OWNER} hearing them.
+
+The transcript is machine-made and mishears names and terms. Prefer the spellings in {OWNER}'s
+typed notes. Correct a misheard name, term or acronym only when you are sure what was meant, and
+never guess what an acronym stands for. Copy bracketed placeholders such as [SSN] exactly as they
+are.
 
 Reply with Markdown only, using $...$ and $$...$$ for math. Do not open with a title or a heading
 that repeats the recording's name."""
@@ -46,6 +65,14 @@ def write(transcript: str, *, notes: str = "", images: list[str] | None = None,
     """Transcript -> notes. A failed call, a cut reply or a cut prompt is RETURNED invalid,
     never raised."""
     user = "Write the notes for this recording's transcript."
+    if _MARKED.search(transcript):
+        user += (f"\n\nWho spoke is marked: a paragraph beginning **Me:** is {OWNER}; one beginning "
+                 f"**Them:** is whoever was on the other end, possibly several people.")
+    else:
+        user += ("\n\nWho spoke is NOT marked in this transcript, so nothing in it tells you who said "
+                 "what. Write what was said, asked and proposed without saying who: never \"you\" and "
+                 "no speaker, except a person who names themselves. Keep each next step exactly as "
+                 "tentative as it was said.")
     if type_tag:
         user += f"\n\n{OWNER} filed it as: {type_tag} (context, not a template)."
     user += f"\n\n{transcript}"
@@ -65,7 +92,7 @@ def write(transcript: str, *, notes: str = "", images: list[str] | None = None,
         content, stats = llm.chat_stream(
             messages, model=model, num_ctx=num_ctx or llm.RESIDENT_CTX, num_predict=NUM_PREDICT,
             think=True, temperature=1.0, top_p=0.95, top_k=20, presence_penalty=1.5, **activity)
-        result = Notes(valid=True, markdown=content.strip(), stats=stats)
+        result = Notes(valid=True, markdown=_FENCE.sub("", content).strip(), stats=stats)
         stats["prompt_version"] = PROMPT_VERSION
         if stats.get("ctx_saturated"):
             result = Notes(False, error=f"ctx_saturated: prompt hit num_ctx={stats.get('num_ctx')}; "
