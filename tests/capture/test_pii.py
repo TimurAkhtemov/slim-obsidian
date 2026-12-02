@@ -417,6 +417,13 @@ def test_ssn_as_parakeet_writes_it():
     assert _m(t).text.endswith("it's [SSN].")
 
 
+def test_a_timestamp_never_stands_in_for_the_number_asked_for():
+    """Each paragraph opens with its time. The masker reads the words without them, so the
+    answer's first number is still the one asked for, and the times come back untouched."""
+    t = "[0:00] Can I get your social security number?\n\n[0:31] Yeah, it's 030809137."
+    assert _m(t).text == "[0:00] Can I get your social security number?\n\n[0:31] Yeah, it's [SSN]."
+
+
 def test_ssn_as_words():
     m = _m("**Them:** Sure, my social is seven forty one dash zero five dash seventy twenty four.")
     assert m.text == "**Them:** Sure, my social is [SSN]."

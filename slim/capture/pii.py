@@ -12,6 +12,7 @@ from dataclasses import dataclass
 # Re-exported so callers, the evaluation and tests reach the detector's parts (and patch llm and
 # trace) through one module.
 from .. import config, llm, trace  # noqa: F401
+from . import paragraphs
 from .pii_detect import PLACEHOLDER, Hit, _iban_ok, _luhn, _ssn_ok, find  # noqa: F401
 from .pii_normalise import normalise  # noqa: F401
 from .pii_password import CUES, _password_spans, ask_model  # noqa: F401
@@ -39,7 +40,9 @@ def mask(
     should_stop: Callable[[], None] | None = None,
 ) -> Masked:
     """`should_stop` is called between password calls and raises to abandon the masking (a
-    cancelled recording)."""
+    cancelled recording). Paragraph times are set aside while it reads: a time's digits between
+    a question and its answer would stop the answer's value binding."""
+    stamps, text = paragraphs.unstamp(text)
     wanted = config.PII_MASK if classes is None else tuple(classes)
     hits = find(text, wanted)
     counts: dict[str, int] = {}
@@ -70,7 +73,7 @@ def mask(
             masked = "".join(parts)
             counts["password"] = len(spans)
     secrets = [v for _, v in sorted(found, key=lambda f: f[0])]
-    return Masked(masked, counts, secrets, partial)
+    return Masked(paragraphs.restamp(masked, stamps), counts, secrets, partial)
 
 
 def frontmatter(counts: dict[str, int], reasons: Iterable[str] = ()) -> dict[str, object]:

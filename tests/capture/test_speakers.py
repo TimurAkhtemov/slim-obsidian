@@ -107,11 +107,6 @@ def test_a_flicker_at_the_very_start_joins_the_turn_after_it():
     assert speakers.turns(tokens, labels) == [(speakers.THEM, "uh hello everyone")]
 
 
-def test_turns_render_as_labelled_paragraphs():
-    text = speakers.render([(speakers.ME, "so what"), (speakers.THEM, "yes indeed")])
-    assert text == "**Me:** so what\n\n**Them:** yes indeed"
-
-
 def test_a_word_split_across_pieces_is_not_labelled_in_the_middle():
     """Parakeet's tokens are sentencepiece PIECES, and a piece's start time can lead its own
     audio by up to ~100-250 ms. At a Me -> Them boundary the first piece of the new speaker's
@@ -156,7 +151,7 @@ def test_levels_come_back_per_channel(tmp_path):
 def test_a_two_sided_recording_is_labelled(tmp_path):
     path = _wav(tmp_path / "a.wav", [(0, 2)], [(3, 5)])
     tokens = [tok(" so", 0.4, 0.9), tok(" what", 0.9, 1.5), tok(" yes", 3.4, 4.0)]
-    assert speakers.label(path, tokens) == ("**Me:** so what\n\n**Them:** yes", "")
+    assert speakers.label(path, tokens) == ("[0:00] **Me:** so what\n\n[0:03] **Them:** yes", "")
 
 
 @needs_ffmpeg

@@ -147,8 +147,9 @@ sequenceDiagram
 Live captions and the authoritative transcript come from two separate speech-model instances.
 The captions are for your eyes while you speak and are discarded; the note always gets the
 batch transcript, because **the transcript is the note** — notes, title and card only
-decorate it. A failed or silent transcript is refused rather than filed, and your audio stays
-staged so you can retry.
+decorate it. It is written in paragraphs of about half a minute, each opening with its time in
+the recording (`[12:30]`). A failed or silent transcript is refused rather than filed, and your
+audio stays staged so you can retry.
 
 Before any model reads the transcript, personal details in it — social security, card and
 account numbers, passwords, email and street addresses — are replaced by placeholders such as

@@ -40,6 +40,11 @@ audio  ->  transcript  ->  LABEL  ->  FILE  ->  INDEX  ->  TALK
      was built and rejected.
    - The file is stereo on purpose: mic left, system audio right, so `capture/speakers.py`
      labels words Me/Them by channel, with no model. Words already on disk are never relabelled.
+   - The transcript is paragraphs that each open with their time (`[12:30]`), cut by code at
+     the first sentence end after ~30 s (`capture/paragraphs.py`): one unbroken paragraph per
+     lecture was unreadable. A speaker is named where their turn begins; the masker reads with
+     the times set aside, since a time's digits between a question and its answer stop the
+     answer binding. Notes filed before 2026-12-02 keep their unstamped transcript.
    - Audio lands in `Attachments/_incoming` in 5 s chunks, so a crash costs seconds. A `.webm`
      left there is a recording that never finished filing.
    - **The note is filed before the card shows; nothing waits for approval**: confirmations

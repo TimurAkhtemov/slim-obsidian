@@ -18,7 +18,7 @@ INSTRUCTIONS_CHARS = 500
 
 # Code knows whether the transcript marks who spoke; a prompt rule alone did not stop the model
 # attributing statements on an unmarked one.
-_MARKED = re.compile(r"^\*\*(Me|Them):\*\*", re.M)
+_MARKED = re.compile(r"^(?:\[[\d:]+\] )?\*\*(Me|Them):\*\*", re.M)
 # Mirrors index/chunk.py SUMMARY_OPEN / SUMMARY_CLOSE: capture may not import index.
 _FENCE = re.compile(r"^<!-- /?slim:summary[^\n]*-->[ \t]*$", re.M)
 
@@ -67,8 +67,9 @@ def write(transcript: str, *, notes: str = "", images: list[str] | None = None,
     never raised."""
     user = "Write the notes for this recording's transcript."
     if _MARKED.search(transcript):
-        user += (f"\n\nWho spoke is marked: a paragraph beginning **Me:** is {OWNER}; one beginning "
-                 f"**Them:** is whoever was on the other end, possibly several people.")
+        user += (f"\n\nWho spoke is marked: **Me:** opens what {OWNER} said and **Them:** what whoever "
+                 f"was on the other end said, possibly several people; a paragraph with neither "
+                 f"continues the one before it.")
     else:
         user += ("\n\nWho spoke is NOT marked in this transcript, so nothing in it tells you who said "
                  "what. Write what was said, asked and proposed without saying who: never \"you\" and "

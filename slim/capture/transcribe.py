@@ -230,12 +230,14 @@ def transcribe(path: Path, model: str | None = None) -> Transcript:
             overlap_duration=OVERLAP_SECONDS,
         )
         _release_cache()
-    text, speakers_by = result.text.strip(), ""
     # Outside the ASR lock: this is ffmpeg and numpy, and must not hold up live captions.
-    from . import speakers
+    from . import paragraphs, speakers
+    tokens = list(getattr(result, "tokens", None) or [])
+    text = paragraphs.lay_out([(None, tokens)]) if tokens else result.text.strip()
+    speakers_by = ""
     from .. import trace
     try:
-        labelled, solo = speakers.label(path, result.tokens)
+        labelled, solo = speakers.label(path, tokens)
     except Exception as exc:                       # noqa: BLE001 - labels decorate, never gate
         trace.record("record", {"stage": "speakers", "status": "failed", "error": str(exc)})
         labelled, solo = None, ""
@@ -245,4 +247,4 @@ def transcribe(path: Path, model: str | None = None) -> Transcript:
 
     return Transcript(text=text, model=model, audio_seconds=secs, wall_seconds=wall,
                       speakers_by=speakers_by, solo_speaker=solo,
-                      tokens=[(t.text, t.start, t.end) for t in getattr(result, "tokens", [])])
+                      tokens=[(t.text, t.start, t.end) for t in tokens])

@@ -21,7 +21,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import audio
+from . import audio, paragraphs
 
 ME, THEM = "Me", "Them"
 PROVENANCE = "channels"            # the note's `speakers_by`
@@ -83,7 +83,12 @@ def label_tokens(tokens, levels: np.ndarray) -> list[str]:
 
 
 def turns(tokens, labels: list[str]) -> list[tuple[str, str]]:
-    """Runs of one speaker, with flickers folded into the turn they interrupt."""
+    """Runs of one speaker as text, with flickers folded into the turn they interrupt."""
+    return [(label, "".join(t.text for t in toks).strip()) for label, toks in _runs(tokens, labels)]
+
+
+def _runs(tokens, labels: list[str]) -> list[list]:
+    """`turns` with each run's tokens, whose times `paragraphs.lay_out` needs."""
     runs: list[list] = []
     for t, label in zip(tokens, labels):
         if runs and runs[-1][0] == label:
@@ -103,11 +108,7 @@ def turns(tokens, labels: list[str]) -> list[tuple[str, str]]:
             folded[-1][1].extend(run[1])
         else:
             folded.append([run[0], list(run[1])])
-    return [(label, "".join(t.text for t in toks).strip()) for label, toks in folded]
-
-
-def render(turns: list[tuple[str, str]]) -> str:
-    return "\n\n".join(f"**{label}:** {text}" for label, text in turns)
+    return folded
 
 
 def channel_count(path: Path) -> int:
@@ -151,8 +152,8 @@ def label(path: Path, tokens) -> tuple[str | None, str]:
     tokens = list(tokens)
     if not tokens or channel_count(path) != 2:
         return None, ""
-    got = turns(tokens, label_tokens(tokens, channel_levels(path)))
+    got = _runs(tokens, label_tokens(tokens, channel_levels(path)))
     who = {w for w, _ in got}
     if len(who) < 2:
         return None, who.pop() if who else ""
-    return render(got), ""
+    return paragraphs.lay_out(got), ""

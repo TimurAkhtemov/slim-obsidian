@@ -441,6 +441,48 @@ def test_resuming_an_unlabelled_note_adds_no_label(tmp_path, monkeypatch):
     assert "and ten minutes more" in body and "**Them:**" not in body
 
 
+def test_a_later_segment_s_times_run_on_from_the_earlier_ones(tmp_path, monkeypatch):
+    """Each segment's clock starts at zero; in the note the times are the recording's."""
+    from slim.recorder import pipeline
+    _fakes(monkeypatch)
+    _segments_tx(monkeypatch, ("[0:00] part one\n\n[0:40] still one", "", "Them"),
+                 ("[0:00] part two", "", "Them"))
+
+    out = pipeline.handle_record(audio_rel=[_staged(tmp_path, "r-001.webm"),
+                                            _staged(tmp_path, "r-002.webm")],
+                                 notes_md="", declared_type="lecture", title="T", when=NOW,
+                                 vault=tmp_path)
+    body = (tmp_path / out["note"]).read_text(encoding="utf-8")
+    assert "[0:00] part one\n\n[0:40] still one\n\n[1:00] part two" in body
+
+
+def test_a_one_speaker_segment_is_named_after_its_first_time(tmp_path, monkeypatch):
+    from slim.recorder import pipeline
+    _fakes(monkeypatch)
+    _segments_tx(monkeypatch, ("[0:00] **Me:** so\n\n[0:02] **Them:** yes", "channels", ""),
+                 ("[0:00] and one more thing\n\n[0:35] and another", "", "Me"))
+
+    out = pipeline.handle_record(audio_rel=[_staged(tmp_path, "r-001.webm"),
+                                            _staged(tmp_path, "r-002.webm")],
+                                 notes_md="", declared_type="meeting-note", title="T",
+                                 when=NOW, vault=tmp_path)
+    body = (tmp_path / out["note"]).read_text(encoding="utf-8")
+    assert "[0:02] **Them:** yes\n\n[1:00] **Me:** and one more thing\n\n[1:35] and another" in body
+
+
+def test_resumed_words_are_timed_from_where_the_note_left_off(tmp_path, monkeypatch):
+    from slim.recorder import note as note_writer, pipeline
+    r = _existing(tmp_path, monkeypatch)
+    r.note.write_text(note_writer.append_audio_frontmatter(
+        r.note.read_text(encoding="utf-8"), rels=[], digests=[], seconds=600.0), encoding="utf-8")
+    _segments_tx(monkeypatch, ("[0:00] and ten minutes more", "", "Them"))
+
+    pipeline.handle_record_append(note=str(r.note.relative_to(tmp_path)),
+                                  audio_rel=[_staged(tmp_path, "more-001.webm")],
+                                  vault=tmp_path)
+    assert "[10:00] and ten minutes more" in r.note.read_text(encoding="utf-8")
+
+
 def test_the_paused_transcript_labels_segments_the_same_way(tmp_path):
     from slim.recorder import pipeline
     first, second = _staged(tmp_path, "r-001.webm"), _staged(tmp_path, "r-002.webm")

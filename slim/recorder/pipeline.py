@@ -87,27 +87,37 @@ def _segment_cache(staged: Path) -> Path:
     return staged.with_suffix(staged.suffix + ".transcript.json")
 
 
-def _join_segments(gots: list[dict], labelled: bool = False) -> str:
+def _join_segments(gots: list[dict], labelled: bool = False, start: float = 0.0) -> str:
     """One transcript from its segments, in order. No seam marker: where they paused is not
     information they want back inside a lecture transcript, and a marker there would be read by
-    chunking and retrieval as content.
+    chunking and retrieval as content. Each segment's paragraph times start at zero, so they
+    move on by the audio before it: `start` (what the note already holds) plus earlier segments.
 
     ⚠ Speakers are decided per segment, and a one-sided segment comes back unlabelled — right
     for a lecture, wrong beside a labelled call, where it reads as the last speaker still
     talking. So once anything is labelled (a segment here, or the note it is resumed onto),
     a one-sided segment carries its one label."""
-    from ..capture import speakers
+    from ..capture import paragraphs
 
     labelled = labelled or any(got.get("speakers_by") for got in gots)
     parts = []
     for got in gots:
-        text = str(got.get("text") or "").strip()
+        text = paragraphs.shift(str(got.get("text") or "").strip(), start)
+        start += float(got.get("audio_seconds") or 0.0)
         solo = got.get("solo_speaker") or ""
         if text and labelled and solo and not got.get("speakers_by"):
-            text = speakers.render([(solo, text)])
+            text = paragraphs.name(text, solo)
         if text:
             parts.append(text)
     return "\n\n".join(parts)
+
+
+def _seconds(value) -> float:
+    """A note's `audio_seconds`, or 0 where it has none a number can be read from."""
+    try:
+        return float(value or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
 
 
 def _mask_segments(gots: list[dict], *, model: bool, should_stop=None):
@@ -529,7 +539,8 @@ def handle_record_append(*, note: str, audio_rel: str | list[str], job_id: str =
     state.check_cancel(job_id)            # the password pass is a model call per cue window
     gots, counts, reasons, seg_spans = _mask_or_refuse(gots, job_id)
     fm, _ = parse_frontmatter(text)
-    addition = _join_segments(gots, labelled=bool(fm.get("speakers_by")))
+    addition = _join_segments(gots, labelled=bool(fm.get("speakers_by")),
+                              start=_seconds(fm.get("audio_seconds")))
     if not addition:
         raise state.NoSpeech("no words were captured — nothing was added, and your audio "
                              "is exactly where it was")

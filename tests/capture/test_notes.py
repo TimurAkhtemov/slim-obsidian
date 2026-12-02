@@ -93,6 +93,14 @@ def test_marked_transcript_says_who_spoke_is_marked(fake):
     assert text.index("Who spoke is marked") < text.index("**Me:** hello")
 
 
+def test_a_stamped_transcript_is_still_marked(fake):
+    seen = fake()
+    notes.write("[0:00] **Me:** hello\n\n[0:03] **Them:** hi\n\n[0:40] and more")
+    (messages, _), = seen["calls"]
+    text = messages[-1]["content"]
+    assert "Who spoke is marked" in text and "NOT marked" not in text
+
+
 def test_unmarked_transcript_says_nothing_tells_who_said_what(fake):
     seen = fake()
     notes.write("We will email the deck tomorrow.", type_tag="meeting")
