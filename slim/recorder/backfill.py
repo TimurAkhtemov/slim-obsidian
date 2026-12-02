@@ -7,8 +7,9 @@ converted is left exactly as it was and reported.
 
 Which notes: `origin: recorded`, indexable, with a transcript, and no derived block written
 under the current prompt version (`note.prompt_version`). That is also what makes a run
-resumable: a converted note is no longer pending. An existing summary or facts block is
-replaced, a hand-edited one included.
+resumable: a converted note is no longer pending. Whatever derived block such a note has is
+replaced, a hand-edited one included: an old summary or facts block and, once the prompt
+version changes, SLIM notes written under the earlier one.
 """
 import os
 from datetime import datetime, timezone   # noqa: F401 - `timezone` for callers building dates

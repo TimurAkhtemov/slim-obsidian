@@ -344,8 +344,11 @@ def main():
 
     p = sub.add_parser(
         "notes", help="write SLIM notes for recordings filed before them",
-        epilog="Replaces every existing summary or facts block, hand-edited ones included, with "
-               "notes written from the transcript and your typed notes. Transcripts and your "
+        epilog="Rewrites every recording whose notes block was not written under the current "
+               "prompt version, hand-edited ones included: old summary and facts blocks, "
+               "recordings filed without notes and, after a prompt version change, SLIM notes "
+               "written under the earlier one. The new notes are written from the transcript and "
+               "your typed notes. Transcripts and your "
                "notes are not touched. Run scripts/backup.sh first, and `slim mask --all` before "
                "this so the notes are written from masked transcripts. Safe to stop and rerun: "
                "a converted recording is skipped.")

@@ -3,8 +3,8 @@
 SLIM files its notes about a recording inside a managed fence,
 `<!-- slim:summary … -->` … `<!-- /slim:summary -->`, under `## SLIM notes`; a recording
 filed earlier carries `## Facts` (list lines ending in `<!--q … -->` comments) or
-`## Summary`. The copilot reads all three the same way. Stdlib only: `index` and `copilot`
-import it, and `recorder` has its own, fuller pattern.
+`## Summary`. The copilot reads all three the same way. Stdlib only: `copilot` imports it, and
+`recorder` has its own, fuller pattern.
 """
 import re
 
