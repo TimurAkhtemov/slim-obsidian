@@ -190,5 +190,8 @@ def test_closed_recording_facts_read_by_section():
             "<!-- /slim:summary -->\n\n## Transcript\n\nThis is Dana Reyes.\n````\n")
     assert context.section_of(text, "Facts") == "### People\n- Dana Reyes — recruiter"
     assert context.section_of(text, "## facts") == "### People\n- Dana Reyes — recruiter"
-    assert context.section_of(text.replace("## Facts", "## Summary"), "Facts") is None
+    assert context.section_of(text.replace("## Facts", "## SLIM notes"), "SLIM notes") == (
+        "### People\n- Dana Reyes — recruiter")
+    assert context.section_of(text.replace("## Facts", "## SLIM notes"), "Facts") == (
+        "### People\n- Dana Reyes — recruiter")
     assert context.section_of("# A\n\n## Facts\n\nmine\n", "Facts") == "mine"

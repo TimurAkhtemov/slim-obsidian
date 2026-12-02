@@ -285,7 +285,7 @@ def test_notes_in_a_journal_folder_are_ordinary_notes(tmp_path):
     assert hits.fetchone()[0] == 2
 
 
-# --- people, topics and confirmed facts ------------------------------------------------------
+# --- people, topics and the managed block ------------------------------------------------------
 
 import json
 
@@ -365,38 +365,18 @@ def test_unchanged_note_backfills_new_fields_without_a_new_id(con, vault):
     assert con.execute("SELECT id FROM fragments ORDER BY id").fetchall() == frags
 
 
-def test_confirmed_facts_are_one_searchable_fragment(con, vault):
-    _put(vault, "Notes/a/rec.md", FACTS_NOTE)
-    ingest(con, vault)
-    ingest(con, vault)
-    rows = con.execute("SELECT text, seq FROM fragments WHERE heading_path = 'Facts'").fetchall()
-    assert len(rows) == 1
-    # The transcript and the owner's typed notes both confirm; a screenshot fact is indexed.
-    assert rows[0]["text"] == ("People: Dana Reyes — recruiter\nNumbers: Onsite: Austin\n"
-                               "Terms: Margin: $2/||w||$")
-    last = con.execute("SELECT max(seq) FROM fragments f JOIN sources s ON s.id = f.source_id "
-                       "WHERE s.path = 'Notes/a/rec.md'").fetchone()[0]
-    assert rows[0]["seq"] == last
-    hits = con.execute("SELECT count(*) FROM fragments_fts WHERE fragments_fts MATCH "
-                       "'\"margin\"'").fetchone()[0]
-    assert hits == 1
-    for kept_out in ("Signing bonus", "Tone was warm", "a line the owner typed"):
+def test_the_managed_block_is_never_indexed(con, vault):
+    """Confirmed quotes included: SLIM's notes are read by the copilot, never retrieved as evidence."""
+    for heading in ("## Facts", "## Summary", "## SLIM notes"):
+        _put(vault, "Notes/a/rec.md", FACTS_NOTE.replace("## Facts", heading))
+        ingest(con, vault)
+        assert con.execute("SELECT count(*) FROM fragments WHERE heading_path = 'Facts'"
+                           ).fetchone()[0] == 0
+        for derived_only in ("Dana Reyes — recruiter", "Signing bonus", "Tone was warm",
+                             "<!--q", "Margin"):
+            assert con.execute("SELECT count(*) FROM fragments WHERE text LIKE ?",
+                               (f"%{derived_only}%",)).fetchone()[0] == 0, (heading, derived_only)
+    # The transcript and the owner's typed notes are still indexed.
+    for kept in ("Onsite is in Austin.", "the base is one fifty"):
         assert con.execute("SELECT count(*) FROM fragments WHERE text LIKE ?",
-                           (f"%{kept_out}%",)).fetchone()[0] == 0, kept_out
-
-
-def test_a_quote_is_not_confirmed_by_the_note_s_own_frontmatter(con, vault):
-    """`people:` and the title are SLIM's own writing; only what was said or typed confirms."""
-    _put(vault, "Notes/a/rec.md", FACTS_NOTE.replace(
-        "<!--q onsite is in austin -->", "<!--q recruiter call -->"))
-    ingest(con, vault)
-    text = con.execute("SELECT text FROM fragments WHERE heading_path = 'Facts'").fetchone()[0]
-    assert "Onsite" not in text
-
-
-def test_old_summary_is_still_not_indexed(con, vault):
-    _put(vault, "Notes/a/rec.md", FACTS_NOTE.replace("## Facts", "## Summary"))
-    ingest(con, vault)
-    assert con.execute("SELECT count(*) FROM fragments WHERE heading_path = 'Facts'").fetchone()[0] == 0
-    assert con.execute("SELECT count(*) FROM fragments WHERE text LIKE '%recruiter <!--q%'"
-                       ).fetchone()[0] == 0
+                           (f"%{kept}%",)).fetchone()[0] >= 1, kept

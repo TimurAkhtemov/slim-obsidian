@@ -256,7 +256,7 @@ def test_head_names_a_locked_block_too_long_to_show_and_goes_on():
     assert [b.text for b in kept if not b.locked] == ["My notes.\n"]
 
 
-# --- a recording too long to show still shows its facts ---------------------------------------
+# --- a recording too long to show still shows SLIM's notes ---------------------------------------
 
 FACTS_FENCE = """<!-- slim:summary prompt="facts-v1" -->
 ## Facts
@@ -270,20 +270,29 @@ FACTS_FENCE = """<!-- slim:summary prompt="facts-v1" -->
 """
 
 
-def test_long_recording_stub_carries_its_facts():
+def test_long_recording_stub_carries_slim_notes():
     text = ("---\ntitle: x\n---\n\n````slim-meeting\n" + FACTS_FENCE + "\n## Transcript\n\n"
             + "Me: words words words.\n" * 3000 + "````\n\nMy notes.\n")
     note = Note(text)
     rendered, _, _ = note.head(note.blocks, 40_000, "Notes/a/rec.md")
+    assert "SLIM's notes on this recording:\n### People" in rendered
     assert "- Dana Reyes — recruiter\n" in rendered and "<!--q" not in rendered
     assert "- Signing bonus: 40k *(unconfirmed)*" in rendered      # the mark stays; the quote goes
     assert rendered.index("Dana Reyes") < rendered.index("[locked b")
     assert "My notes." in rendered and len(rendered) < 3000
 
 
-def test_a_stub_for_an_old_summary_recording_is_one_line_as_before():
+def test_a_stub_for_a_summary_recording_carries_it_too():
     text = ("---\ntitle: x\n---\n\n````slim-meeting\n" + FACTS_FENCE.replace("## Facts", "## Summary")
             + "\n## Transcript\n\n" + "Me: words words words.\n" * 3000 + "````\n")
     note = Note(text)
     rendered, _, _ = note.head(note.blocks, 40_000, "Notes/a/rec.md")
-    assert "Dana Reyes" not in rendered and "[locked b" in rendered
+    assert "SLIM's notes on this recording:\n### People" in rendered and "[locked b" in rendered
+
+
+def test_a_stub_with_no_block_is_the_paging_line_only():
+    text = ("---\ntitle: x\n---\n\n````slim-meeting\n## Transcript\n\n"
+            + "Me: words words words.\n" * 3000 + "````\n")
+    note = Note(text)
+    rendered, _, _ = note.head(note.blocks, 40_000, "Notes/a/rec.md")
+    assert "SLIM's notes on this recording" not in rendered and "[locked b" in rendered

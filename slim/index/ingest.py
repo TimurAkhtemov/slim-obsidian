@@ -17,7 +17,6 @@ from pathlib import Path
 
 from .chunk import chunk_markdown, source_text
 from ..config import EXCLUDED_DIRS, EXCLUDED_TOP, VAULT
-from ..vault import facts
 from ..vault.frontmatter import body_after_frontmatter, parse_frontmatter
 
 
@@ -118,25 +117,13 @@ def source_fields(fm: dict) -> dict:
 def write_fragments(con: sqlite3.Connection, source_id: str, content_hash: str, text: str):
     # A recorded note carries a DERIVED section above its transcript. Strip that fenced block
     # before chunking so SLIM never indexes its own opinion as evidence.
-    note, text = text, source_text(text)
+    text = source_text(text)
     con.execute("DELETE FROM fragments WHERE source_id = ?", (source_id,))
-    seq = -1
     for frag in chunk_markdown(text):
-        seq = frag.seq
         con.execute(
             "INSERT INTO fragments (source_id, content_hash, seq, heading_path, text) "
             "VALUES (?, ?, ?, ?, ?)",
             (source_id, content_hash, frag.seq, frag.heading_path, frag.text))
-    # The one exception: a fact whose quote code finds in what was said or typed (or that was
-    # read from a screenshot) is indexed, as one fragment. Checked here from the note's text
-    # alone, never from a mark in it, so a re-ingest reproduces it and an unconfirmed fact or
-    # the free section never becomes evidence. The frontmatter is SLIM's writing, not a source.
-    checked = facts.indexable(note, [body_after_frontmatter(text)])
-    if checked:
-        con.execute(
-            "INSERT INTO fragments (source_id, content_hash, seq, heading_path, text) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (source_id, content_hash, seq + 1, facts.HEADING.lstrip("# "), checked))
 
 
 def ingest_note(con: sqlite3.Connection, vault: Path, rel_path: str, *,
