@@ -110,7 +110,7 @@ stay in the note's own folder instead of widening further.
 ```mermaid
 flowchart LR
     B1["one click in Obsidian"] --> B2["batch transcript<br/>silence is REFUSED, not filed"]
-    B2 --> B3["facts.extract() + enrich() title"]
+    B2 --> B3["notes.write() + enrich() title"]
     B3 --> B4["suggest.build_card()<br/>asks the model for a folder"]
     B4 --> B5["invented folder collapses to the<br/>deepest real ancestor, else _unfiled"]
 ```
@@ -138,7 +138,7 @@ sequenceDiagram
     Note over O,S: Stop — one synchronous POST /api/record
     S->>S: batch transcription (120s windows, 15s overlap)
     S->>S: mask personal details in the transcript
-    S->>S: facts (thinking on), each checked against the transcript; title, filing card
+    S->>S: notes (thinking on); title, filing card
     S->>D: archive audio by hash (secrets muted), write the note, delete the draft
     S->>D: index + embed
     S-->>O: card appears, on an already-filed note
@@ -146,7 +146,7 @@ sequenceDiagram
 
 Live captions and the authoritative transcript come from two separate speech-model instances.
 The captions are for your eyes while you speak and are discarded; the note always gets the
-batch transcript, because **the transcript is the note** — facts, title and card only
+batch transcript, because **the transcript is the note** — notes, title and card only
 decorate it. A failed or silent transcript is refused rather than filed, and your audio stays
 staged so you can retry.
 
@@ -155,14 +155,14 @@ account numbers, passwords, email and street addresses — are replaced by place
 `[SSN]`, and SSN, card and account numbers and passwords are also silenced at capture in the
 archived audio. See [Masking sensitive details](#masking-sensitive-details).
 
-Instead of a summary, a recording gets **facts**: the people in it, numbers and dates,
-questions you were asked, who owes what, decisions, open questions, and for a lecture its
-outline and the terms it defined. Each fact carries the transcript words it rests on, and
-code looks for those words; a fact whose words are not there is kept and marked
-*(unconfirmed)*. In the note's card, clicking a fact opens the place in the transcript. The
-confirmed ones are searchable, and the copilot can list notes by type, person, topic or date.
-For recordings filed before this, `uv run slim facts --backfill` (try `--dry-run` first)
-replaces each summary with facts, one recording at a time.
+Instead of a summary, a recording gets **notes**: one thinking call reads the transcript and
+writes Markdown notes in its own words, in whatever shape and length suits the recording. For a
+lecture they are study notes; where the lecture is thin, the notes fill in from the model's own
+knowledge and say so. They are grounded in what was said, kept out of the search index (so the
+copilot never retrieves them as if you had said them), and the copilot reads them when you
+open the recording. If the call fails or is cut off, the recording is filed without notes and
+the card's Retry writes them. For recordings filed with a summary or an older fact list,
+`uv run slim notes --backfill` (try `--dry-run` first) converts each one, one at a time.
 
 The three model calls in that sequence share one server and its one context window: the
 window is fixed when the server starts, so a call cannot ask for a second, smaller one.
@@ -171,7 +171,7 @@ window is fixed when the server starts, so a call cannot ask for a second, small
 
 Calls carry things you would rather not keep: a card number read out to a support line, a
 door code, an account number. SLIM masks them in every new recording, right after
-transcription, so the facts, title, filing card, note and index only ever see a placeholder.
+transcription, so the notes, title, filing card, note and index only ever see a placeholder.
 Once the note is filed SLIM keeps no unmasked copy; backups, including SLIM's optional restic
 job, still hold whatever they captured before, such as a note before `slim mask`. For a
 recording filed before masking, unmasked text also stays in SLIM's data folder (`threads/`:
@@ -214,14 +214,14 @@ server (port 7546) so the index can be compacted, and dry-run first:
 ```bash
 lsof -tiTCP:7546 -sTCP:LISTEN | xargs kill
 uv run slim mask --all --dry-run   # counts per note; writes nothing (it still runs the model)
-uv run slim mask --all             # mask transcripts and their facts, then re-index
+uv run slim mask --all             # mask transcripts and their notes, then re-index
 uv run slim mask --compact         # only if it said the index was not compacted
 ```
 
 The limits, plainly: a number or password said with no cue and no recognisable shape is not
 caught; a number the transcriber garbles, with no strong cue beside it, stays in the text and
 the audio; any number said in exactly the SSN shape `123 45 6789` is masked even when it is not
-one; what you type into the note's Notes section is never masked, and the facts may repeat
+one; what you type into the note's Notes section is never masked, and SLIM's notes may repeat
 it; titles and file names of recordings filed before masking are not changed; and live
 captions are not masked, since they are never saved. **Masked text cannot be recovered from
 SLIM**, so keep your own backup if you want the originals.
@@ -277,8 +277,7 @@ never treated as evidence.
 
 Raw sources are never rewritten, and derived text is not re-ingested: the recorder's derived
 section is blanked before chunking, so the index never retrieves its own opinions as
-evidence. The exception is a recording's confirmed facts, each one checked by code against
-that recording's transcript.
+evidence or its own gap-filling as the owner's words.
 
 **Filed is not the same as findable.** Filing writes a Markdown file; the copilot reads
 SQLite. Anything that writes a note must index *and* embed it, or say plainly
@@ -304,7 +303,7 @@ which a 48 GB machine fits and a 16 GB machine does not.
   ```
 
 - **[llama.cpp](https://github.com/ggml-org/llama.cpp)**'s `llama-server` on `127.0.0.1:8080`
-  (`brew install llama.cpp`), for every generative call: facts, title, card, copilot.
+  (`brew install llama.cpp`), for every generative call: notes, title, card, copilot.
   It renders the prompt with the model's own chat template, which Ollama does not. Point it at
   the two GGUF files Ollama keeps for `qwen3.6:35b` (the `model` and `projector` layers of its
   manifest, under `~/.ollama/models/blobs/`), and give each slot at least `llm.RESIDENT_CTX` tokens:
@@ -389,11 +388,11 @@ backup of the vault daily.
   server, run as `slim chat`), `db.py`, `llm.py` (never call the model server directly) and
   `llm_render.py` (the raw tool-call reply format), `trace.py`, `config.py`,
   `vaultpath.py`. Each subpackage below is a feature folder, not a layer.
-- `slim/vault/` — `frontmatter.py` (the frontmatter reader and writer), `facts.py` (a fact's
-  line format and the quote check), `notefile.py` (slugs,
+- `slim/vault/` — `frontmatter.py` (the frontmatter reader and writer), `derived.py` (a recording's
+  SLIM notes block), `notefile.py` (slugs,
   safe writes), `note_images.py` (a note's embedded images), `identity.py` (the vault pin).
 - `slim/capture/` — audio to labelled text: `transcribe.py` (two speech lanes),
-  `audio.py` (ffmpeg, hashing, archive), `speakers.py`, `facts.py`, `enrich.py` and
+  `audio.py` (ffmpeg, hashing, archive), `speakers.py`, `notes.py`, `enrich.py` and
   `voicetags.py` (labelling), `pii.py` with `pii_detect.py`, `pii_normalise.py` and
   `pii_password.py` (masking).
 - `slim/recorder/` — the recorder: `routes.py` (the server's record routes), `pipeline.py`
