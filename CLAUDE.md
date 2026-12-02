@@ -50,11 +50,11 @@ audio  ->  transcript  ->  LABEL  ->  FILE  ->  INDEX  ->  TALK
    - **The derived section is SLIM's notes, not a summary or a fact list** (`capture/notes.py`):
      the owner chats with a recording and never read its summary. One plain thinking call writes
      Markdown in the model's own words, its shape and length its choice. A fixed, quote-checked
-     form gave lectures lists nobody could study from (2026-12-01); the owner wants notes that
-     are useful, grounded in the recording, filling in where a lecture is thin and saying so.
-     A failed or cut-off call files the recording without notes, and the card's Retry writes
-     them. A note filed with `## Summary` or `## Facts` is still read; `slim notes --backfill`
-     converts it by splice.
+     form gave lectures lists nobody could study from (2026-12-01). The notes (`notes-v1`) may fill
+     in what the lecture left thin, so they stay out of the index: SLIM never retrieves its own
+     gap-filling as evidence. A failed or cut-off call files the recording without notes, and
+     the card's Retry writes them. A note filed with `## Summary` or `## Facts` is still read;
+     `slim notes --backfill` converts it by splice.
    - **Recordings are masked before any model reads them** (`capture/pii.py`; the owner's
      request, not a privacy gate), so notes, title, card, note and index see only placeholders
      like `[SSN]`. Secrets (ssn, card, account, password) are also muted in the audio, after the
@@ -171,11 +171,11 @@ import no package. The plugin's `obsidian/src/` mirrors this with `recorder/`, `
   beside llama-server.
 - **Never call the model server directly; go through `slim/llm.py`.** It handles: explicit
   `enable_thinking` on every call (unset, thinking eats the cap and returns ""); capped
-  `num_predict` and `maxLength` under a JSON grammar (greedy decoding loops forever);
-  LaTeX backslashes, which JSON mangles (so a call whose output is read as JSON needs a repair
-  step); tool calls sent raw to
-  `/completion` and read by `llm_render._Reader`. An overlong prompt is refused (HTTP 400),
-  never cut. Runs differ even at temperature 0: compare evals case by case.
+  `num_predict` and `maxLength` under a JSON grammar (greedy decoding loops forever); tool
+  calls sent raw to `/completion` and read by `llm_render._Reader`. An overlong prompt is
+  refused (HTTP 400), never cut. JSON mangles LaTeX backslashes, so a reply that may hold math
+  (the notes) is plain text, not JSON. Runs differ even at temperature 0: compare evals case
+  by case.
 - **A filed note can be unreachable.** The copilot reads SQLite, so anything that
   writes a note must ingest and embed, or say plainly that it did not.
 - **A prompt rule alone is not a fix.** On this model a banned verb finds another verb. Back
