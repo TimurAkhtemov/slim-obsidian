@@ -107,7 +107,7 @@ def test_system_prompt_is_the_evaluated_one_with_the_owner_filled(fake):
     notes.write(T)
     (messages, _), = seen["calls"]
     system = messages[0]["content"]
-    assert "{OWNER}" not in system and "Put each addition on its own line beginning *Added:*" in system
+    assert "{OWNER}" not in system and notes.OWNER in system and "*Added:*" in system
 
 
 def test_a_reply_of_only_fence_markers_is_invalid(fake):

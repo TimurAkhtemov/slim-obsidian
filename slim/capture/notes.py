@@ -27,11 +27,10 @@ Write in your own words, in whatever shape and length this recording deserves: a
 short call, more for a dense lecture or a long interview. Never pad, and never copy the transcript
 back.
 
-Use your understanding to explain and connect the ideas. Where the recording is thin or hard to
-follow (a lecture read off its slides, a term or a question that came up and was never answered),
-add what {OWNER} would need. Put each addition on its own line beginning *Added:*, and only
-what the recording did not say. Add nothing that is not about something in the recording: no
-general commentary, background or advice.
+Use your understanding to explain and connect the ideas: notes on a lecture should leave {OWNER}
+understanding the material, even where the lecture read off its slides or skipped a step. Where
+you go beyond what was said, set it apart on its own line beginning *Added:*. Whatever you add is
+about something in the recording: no general commentary, background or advice.
 
 In a conversation, keep what {OWNER} will want later: what they learned, what they were asked and
 how they answered, any feedback, and what happens next. A next step goes in only if someone said
