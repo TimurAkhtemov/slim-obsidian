@@ -1,24 +1,24 @@
-"""BACKFILL — recordings filed before facts, brought to facts (`slim facts --backfill`).
+"""BACKFILL — recordings filed before SLIM notes, given notes (`slim notes --backfill`).
 
-One note at a time: the facts call on the transcript the note already holds, the derived
-section spliced to `## Facts`, `people:` set, the properties nothing reads removed, the note
+One note at a time: the notes call on the transcript and typed notes the note already holds,
+the derived section spliced to `## SLIM notes`, the properties nothing reads removed, the note
 re-indexed. The transcript and the owner's `## Notes` are never touched; a note that cannot be
 converted is left exactly as it was and reported.
 
-Which notes: `origin: recorded`, indexable, with a transcript and no facts section yet. That
-is also what makes a run resumable: a converted note is no longer pending. An existing summary
-is replaced, a hand-edited one included.
+Which notes: `origin: recorded`, indexable, with a transcript, and no derived block written
+under the current prompt version (`note.prompt_version`). That is also what makes a run
+resumable: a converted note is no longer pending. An existing summary or facts block is
+replaced, a hand-edited one included.
 """
 import os
 from datetime import datetime, timezone   # noqa: F401 - `timezone` for callers building dates
 from pathlib import Path
 
 from .. import config, llm, trace
-from ..capture import facts, pii
+from ..capture import notes, pii
 from ..index.ingest import indexable
-from ..vault import facts as lines
 from ..vault.frontmatter import parse_frontmatter
-from . import note as note_writer, pipeline, review, state
+from . import note as note_writer, pipeline, state
 
 # Written by earlier versions and read by no code.
 DEAD_KEYS = ("index_terms", "authority", "asr_selected", "transcribed_at")
@@ -46,29 +46,30 @@ def pending(vault: Path) -> list[str]:
             except (OSError, UnicodeDecodeError):
                 continue
             fm = parse_frontmatter(text)[0]
-            if fm.get("origin") != "recorded" or lines.section(text):
+            if fm.get("origin") != "recorded":
                 continue
             try:
-                if not note_writer.read_review_sections(text)["transcript"]:
+                if (note_writer.prompt_version(text) == note_writer.RECORD_PROMPT_VERSION
+                        or not note_writer.read_review_sections(text)["transcript"]):
                     continue
             except ValueError:
-                continue                    # an unterminated block: nothing here can place facts
+                continue                    # an unterminated block: nothing here can place notes
             found.append((str(fm.get("recorded_at") or fm.get("date") or ""), rel.as_posix()))
     return [rel for _when, rel in sorted(found)]
 
 
 def unmasked(text: str) -> bool:
     """A recording `slim mask` has not checked with the current masker, while masking is on.
-    Its facts would carry a raw value into the note, the quotes and the index, in terse lines
-    where a later `slim mask` may no longer recognise it."""
+    Its notes would carry a raw value into the note, reworded where a later `slim mask` may no
+    longer recognise it."""
     return bool(config.PII_MASK) and parse_frontmatter(text)[0].get("pii_by") != pii.VERSION
 
 
-def convert(vault: Path, rel: str, *, extract=facts.extract) -> dict:
-    """One recording to facts. Returns {"note", "status", "error"}: `converted`, `empty` (the
-    model found nothing, so the note keeps what it has) or `failed` (the reason in `error`:
-    never a quote of the note). A converted note also carries `counts` (how the check came
-    out) and, if it could not be re-indexed, `index_error`. Anything but `converted` leaves the file byte for byte as it was."""
+def convert(vault: Path, rel: str, *, write=notes.write) -> dict:
+    """One recording to SLIM notes. Returns {"note", "status", "error"}: `converted`,
+    `unmasked`, or `failed` (the reason in `error`: never a quote of the note). A converted note
+    also carries `chars` (the notes' length) and, if it could not be re-indexed, `index_error`.
+    Anything but `converted` leaves the file byte for byte as it was."""
     out = {"note": rel, "status": "failed", "error": ""}
     src = state.vault_path(vault, rel)
     text = _read_raw(src)
@@ -80,7 +81,7 @@ def convert(vault: Path, rel: str, *, extract=facts.extract) -> dict:
         return {**out, "status": "unmasked"}
     try:
         parts = note_writer.read_review_sections(text)
-        note_writer.set_facts(text, "- x")          # can it be placed? Asked before the model is.
+        note_writer.set_notes(text, "x")            # can it be placed? Asked before the model is.
     except ValueError as exc:
         return {**out, "error": str(exc)}
     if not parts["transcript"]:
@@ -88,19 +89,14 @@ def convert(vault: Path, rel: str, *, extract=facts.extract) -> dict:
 
     clean_notes, images = pipeline._extract_note_images(parts["notes"], Path(vault), note_rel=rel)
     # Every knob matches the recording path: this is that call, made late.
-    found = extract(parts["transcript"], model=llm.RECORD_MODEL, num_ctx=llm.RECORD_CTX,
-                    think=True, notes=clean_notes, images=images or None)
-    if not found.valid:
-        return {**out, "error": found.error}
-    sources = [parts["transcript"], parts["notes"]]
-    fm = parse_frontmatter(text)[0]
-    facts_md = facts.render(found, sources, lecture=str(fm.get("type") or "") in facts.LECTURE_TYPES)
-    if not facts_md.strip():
-        return {**out, "status": "empty"}
+    written = write(parts["transcript"], notes=clean_notes, images=images or None,
+                    type_tag=str(parse_frontmatter(text)[0].get("type") or "") or None,
+                    model=llm.RECORD_MODEL, num_ctx=llm.RECORD_CTX)
+    if not written.valid:
+        return {**out, "error": written.error}
 
     try:
-        new = note_writer.set_facts(text, facts_md)
-        new = review.set_people(new, facts.people(found, sources))
+        new = note_writer.set_notes(text, written.markdown)
         for key in DEAD_KEYS:
             new = note_writer._drop_frontmatter_key(new, key)
         untouched = (note_writer.read_transcript(new) == note_writer.read_transcript(text)
@@ -111,12 +107,12 @@ def convert(vault: Path, rel: str, *, extract=facts.extract) -> dict:
         return {**out, "error": "integrity: the transcript or the notes would have moved"}
 
     # The call takes minutes and this lock is per process: the write happens only if the note
-    # is still the text the facts were extracted from. Otherwise it stays pending for a rerun.
+    # is still the text the notes were written from. Otherwise it stays pending for a rerun.
     with state.note_lock(vault, rel):
         if not src.is_file() or _read_raw(src) != text:
-            return {**out, "error": "changed while extracting"}
+            return {**out, "error": "changed while writing"}
         note_writer.write_note_text(src, new)
-    out = {**out, "status": "converted", "counts": facts.counts(found, sources)}
+    out = {**out, "status": "converted", "chars": len(written.markdown)}
     indexed = state.index_now(vault, rel, sweep=False)
     if "error" in indexed:
         out["index_error"] = indexed["error"]
@@ -126,22 +122,19 @@ def convert(vault: Path, rel: str, *, extract=facts.extract) -> dict:
 def _said(result: dict) -> str:
     rel = result["note"]
     if result["status"] == "converted":
-        counts = result.get("counts") or {}
-        line = f"{rel}  converted ({counts.get('facts', 0)} facts, {counts.get('unconfirmed', 0)} unconfirmed)"
+        line = f"{rel}  converted ({result['chars']} characters)"
         return line + (f"\n  ⚠ not re-indexed: {result['index_error']}" if result.get("index_error") else "")
     if result["status"] == "unmasked":
         return f"{rel}  not masked yet; run `slim mask` on it first"
-    if result["status"] == "empty":
-        return f"{rel}  nothing extracted; left as it was"
     return f"{rel}  failed: {result['error']}"
 
 
-def run(vault: Path, *, limit: int | None, dry_run: bool, extract=facts.extract, out=print) -> dict:
+def run(vault: Path, *, limit: int | None, dry_run: bool, write=notes.write, out=print) -> dict:
     """Convert the pending recordings, oldest first, one line each. `limit` counts conversions:
     a note that fails is reported and passed over, so it cannot hold the rest back. A dry run
     lists what would be converted and calls no model."""
     todo = pending(vault)
-    totals = {"pending": len(todo), "converted": 0, "failed": 0, "empty": 0, "unmasked": 0}
+    totals = {"pending": len(todo), "converted": 0, "failed": 0, "unmasked": 0}
     if dry_run:
         for rel in todo:
             raw = unmasked((Path(vault) / rel).read_text(encoding="utf-8"))
@@ -155,14 +148,14 @@ def run(vault: Path, *, limit: int | None, dry_run: bool, extract=facts.extract,
         if limit is not None and totals["converted"] >= limit:
             break
         try:
-            result = convert(vault, rel, extract=extract)
+            result = convert(vault, rel, write=write)
         except Exception as exc:                # noqa: BLE001 - one bad note never stops the run
             # The class only: a message can quote the note it choked on.
             result = {"note": rel, "status": "failed", "error": type(exc).__name__}
         totals[result["status"]] += 1
-        trace.record("facts_backfill", {"note": rel, "status": result["status"],
+        trace.record("notes_backfill", {"note": rel, "status": result["status"],
                                         "error": result.get("error", ""),
-                                        "counts": result.get("counts"),
+                                        "chars": result.get("chars"),
                                         "indexed": "index_error" not in result})
         out(_said(result))
     return totals

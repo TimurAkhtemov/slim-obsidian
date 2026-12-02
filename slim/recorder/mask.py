@@ -2,9 +2,10 @@
 New recordings are masked at capture (`pipeline._mask_segments`); this is for the ones filed
 before that, and for a rerun after the masker changes or its password pass failed.
 
-What is masked: the transcript, and SLIM's summary (written from the raw transcript, so it can
-repeat a value). Never `## Notes`: their typing is not read into the masker at all. Only the
-masked spans change; every other byte of the note is sliced through (`note.replace_transcript`).
+What is masked: the transcript, and SLIM's derived block — its notes, or the summary or facts
+of a note filed before them (written from the raw transcript, so it can repeat a value). Never
+`## Notes`: their typing is not read into the masker at all. Only the masked spans change;
+every other byte of the note is sliced through (`note.replace_transcript`).
 
 Which notes: `origin: recorded`, indexable, and not under a `pii.skip` prefix (`--all`); a note
 named on the command line runs wherever it sits. Done means `pii_by` is the current version and
@@ -109,8 +110,9 @@ def _head_without_pii(text: str) -> list[str]:
 
 def _restores(original: str, new: str, transcript: str, summaries: list[str]) -> bool:
     """INTEGRITY: the frontmatter must match apart from the `pii_*` keys, and putting the
-    original transcript, every original summary and the original frontmatter back into `new` —
-    each found by the same locators on the NEW text — must give the original byte for byte.
+    original transcript, every original derived block and the original frontmatter back into
+    `new` — each found by the same locators on the NEW text — must give the original byte for
+    byte.
     Anything a splice or the frontmatter writer moved elsewhere fails this."""
     try:
         if _head_without_pii(original) != _head_without_pii(new):
@@ -155,7 +157,7 @@ def _plan(text: str, force: bool) -> dict:
         return {"error": str(exc)}
     summaries = note_writer.read_summaries(text)
     if note_writer.summary_openers(text) != len(summaries):
-        # A summary the splice cannot see would keep its values under a `pii_by` stamp.
+        # A derived block the splice cannot see would keep its values under a `pii_by` stamp.
         return {"error": "summary block"}
 
     find = lambda window: pii.ask_model(window)          # noqa: E731 - read at call time
@@ -174,8 +176,8 @@ def _plan(text: str, force: bool) -> dict:
     except ValueError:
         return {"error": "integrity"}
     partial = m.partial or any(sm.partial for sm in sms)
-    # A summary is written from the transcript and repeats its values: per class, the summaries
-    # add only what the transcript did not have.
+    # SLIM's notes (or an older summary or facts) are written from the transcript and repeat its
+    # values: per class, the derived blocks add only what the transcript did not have.
     counts = dict(m.counts)
     for cls in {c for sm in sms for c in sm.counts}:
         counts[cls] = max(counts.get(cls, 0), sum(sm.counts.get(cls, 0) for sm in sms))

@@ -363,16 +363,16 @@ def test_mask_refuses_an_explicit_symlinked_note(monkeypatch, mask_vault, capsys
     assert (v / "Notes/w/link.md").is_symlink() and (v / "Notes/w/a.md").read_bytes() == before
 
 
-# --- slim facts ---------------------------------------------------------------------------
+# --- slim notes ---------------------------------------------------------------------------
 
-def _run_facts(monkeypatch, *argv):
+def _run_notes(monkeypatch, *argv, cmd="notes"):
     import sys
-    monkeypatch.setattr(sys, "argv", ["slim", "facts", *argv])
+    monkeypatch.setattr(sys, "argv", ["slim", cmd, *argv])
     cli.main()
 
 
 @pytest.fixture
-def facts_vault(tmp_path, monkeypatch):
+def notes_vault(tmp_path, monkeypatch):
     from slim import llm
     from slim.recorder import state
     from tests.recorder.test_backfill import old
@@ -389,47 +389,54 @@ def facts_vault(tmp_path, monkeypatch):
     return v
 
 
-def test_facts_dry_run_lists_and_calls_nothing(monkeypatch, facts_vault, capsys):
+def _backfill_writes(monkeypatch, write):
+    from slim.recorder import backfill
+    real = backfill.run
+    monkeypatch.setattr(backfill, "run", lambda vault, **kw: real(vault, **{**kw, "write": write}))
+
+
+def test_notes_dry_run_lists_and_calls_nothing(monkeypatch, notes_vault, capsys):
     from slim import llm
-    from slim.capture import facts
     monkeypatch.setattr(llm, "busy", lambda: True)          # a dry run is no model job
-    monkeypatch.setattr(facts, "extract", lambda *a, **k: 1 / 0)
-    before = (facts_vault / "Notes/w/a.md").read_bytes()
-    _run_facts(monkeypatch, "--backfill", "--dry-run")
+    _backfill_writes(monkeypatch, lambda *a, **k: 1 / 0)
+    before = (notes_vault / "Notes/w/a.md").read_bytes()
+    _run_notes(monkeypatch, "--backfill", "--dry-run")
     assert capsys.readouterr().out.splitlines() == [
         "Notes/w/a.md", "Notes/w/b.md", "dry run: 2 recordings would be converted"]
-    assert (facts_vault / "Notes/w/a.md").read_bytes() == before
+    assert (notes_vault / "Notes/w/a.md").read_bytes() == before
 
 
-def test_cli_refuses_when_model_is_busy(monkeypatch, facts_vault, capsys):
+def test_cli_refuses_when_model_is_busy(monkeypatch, notes_vault, capsys):
     from slim import llm
-    from slim.capture import facts
     monkeypatch.setattr(llm, "busy", lambda: True)
-    monkeypatch.setattr(facts, "extract", lambda *a, **k: 1 / 0)
+    _backfill_writes(monkeypatch, lambda *a, **k: 1 / 0)
     with pytest.raises(SystemExit) as e:
-        _run_facts(monkeypatch, "--backfill")
+        _run_notes(monkeypatch, "--backfill")
     assert e.value.code == 1 and "busy" in capsys.readouterr().out
-    assert "## Summary" in (facts_vault / "Notes/w/a.md").read_text()
+    assert "## Summary" in (notes_vault / "Notes/w/a.md").read_text()
 
 
-def test_facts_backfill_converts_up_to_the_limit_and_reports(monkeypatch, facts_vault, capsys):
-    from slim.recorder import backfill
-    from tests.recorder.test_backfill import extracting
-    monkeypatch.setattr(backfill.facts, "extract", extracting())
-    real = backfill.run
-    monkeypatch.setattr(backfill, "run", lambda vault, **kw: real(vault, **{**kw, "extract": extracting()}))
-    _run_facts(monkeypatch, "--backfill", "--limit", "1")
+def test_notes_backfill_converts_up_to_the_limit_and_reports(monkeypatch, notes_vault, capsys):
+    from tests.recorder.test_backfill import WRITTEN, writing
+    _backfill_writes(monkeypatch, writing())
+    _run_notes(monkeypatch, "--backfill", "--limit", "1")
     out = capsys.readouterr().out.splitlines()
-    assert out == ["Notes/w/a.md  converted (4 facts, 1 unconfirmed)",
-                   "1 converted, 0 failed, 0 with nothing extracted, 1 still pending"]
-    assert "## Facts" in (facts_vault / "Notes/w/a.md").read_text()
-    assert "## Summary" in (facts_vault / "Notes/w/b.md").read_text()
+    assert out == [f"Notes/w/a.md  converted ({len(WRITTEN)} characters)",
+                   "1 converted, 0 failed, 1 still pending"]
+    assert "## SLIM notes" in (notes_vault / "Notes/w/a.md").read_text()
+    assert "## Summary" in (notes_vault / "Notes/w/b.md").read_text()
 
 
-def test_facts_without_backfill_says_what_to_pass(monkeypatch, facts_vault):
+def test_notes_without_backfill_says_what_to_pass(monkeypatch, notes_vault):
     with pytest.raises(SystemExit) as e:
-        _run_facts(monkeypatch)
+        _run_notes(monkeypatch)
     assert e.value.code == 2
+
+
+def test_facts_is_no_longer_a_command(monkeypatch, notes_vault, capsys):
+    with pytest.raises(SystemExit) as e:
+        _run_notes(monkeypatch, "--backfill", "--dry-run", cmd="facts")
+    assert e.value.code == 2 and "invalid choice" in capsys.readouterr().err
 
 
 def test_busy_reads_the_server_s_slots_and_is_false_when_it_cannot_tell(monkeypatch):
@@ -451,14 +458,11 @@ def test_busy_reads_the_server_s_slots_and_is_false_when_it_cannot_tell(monkeypa
     assert llm.busy() is False
 
 
-def test_facts_backfill_exits_non_zero_when_a_note_fails(monkeypatch, facts_vault, capsys):
-    from slim.recorder import backfill
-    real = backfill.run
-
+def test_notes_backfill_exits_non_zero_when_a_note_fails(monkeypatch, notes_vault, capsys):
     def boom(transcript, **kw):
         raise RuntimeError("x")
-    monkeypatch.setattr(backfill, "run", lambda vault, **kw: real(vault, **{**kw, "extract": boom}))
+    _backfill_writes(monkeypatch, boom)
     with pytest.raises(SystemExit) as e:
-        _run_facts(monkeypatch, "--backfill")
+        _run_notes(monkeypatch, "--backfill")
     assert e.value.code == 1
     assert "0 converted, 2 failed" in capsys.readouterr().out

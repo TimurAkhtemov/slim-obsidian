@@ -1,4 +1,4 @@
-"""The card's edits to a filed recording: their notes, a facts retry, apply (which can move
+"""The card's edits to a filed recording: their notes, a notes retry, apply (which can move
 the note), plain approval, and forgetting one the plugin deleted."""
 
 import re
@@ -20,18 +20,6 @@ def _strip_frontmatter_key(text: str, key: str) -> str:
             continue
         out.append(line)
     return "\n".join(out) + ("\n" if text.endswith("\n") else "")
-
-
-def set_people(text: str, people: list[str]) -> str:
-    """The `people:` property set to these names, or removed when there are none."""
-    from . import note as note_writer
-    from ..vault.frontmatter import set_frontmatter
-
-    names = [c for c in (note_writer._clean_scalar(p) for p in people) if c]
-    if not names:
-        # Byte-safe and aware of a block list (the shape Obsidian's property editor writes).
-        return note_writer._drop_frontmatter_key(text, "people")
-    return set_frontmatter(text, {"people": names})
 
 
 def handle_record_notes(*, note: str, notes_md: str, vault: Path | None = None) -> dict:
@@ -58,18 +46,18 @@ def handle_record_notes(*, note: str, notes_md: str, vault: Path | None = None) 
 
 def handle_record_summary(*, note: str, instructions: str = "", job_id: str = "",
                           vault: Path | None = None) -> dict:
-    """Extract the facts again from the transcript the note already holds. A note filed
-    before facts gets them in place of its summary.
+    """Write SLIM's notes again from the transcript the note already holds. A note filed with
+    a summary or facts gets notes in place of that block.
 
-    The instructions field is their steer for this one retry, in their own words. Nothing tells
-    the model what KIND of recording this is; the no-template-switch rule is intact.
+    The instructions field is their steer for this one retry, in their own words. The note's
+    type rides along as context, never as a template.
 
     ⚠ A FAILED RETRY KEEPS WHAT THE NOTE HAS. The recorder's worst failure is reporting
-    success while losing what it exists to keep, and blanking good facts because the model
+    success while losing what it exists to keep, and blanking good notes because the model
     died is that shape exactly. This raises and writes nothing.
     """
     from . import note as note_writer
-    from ..capture import facts
+    from ..capture import notes
     from ..vault.frontmatter import parse_frontmatter
     from ..config import VAULT as _VAULT
 
@@ -81,54 +69,41 @@ def handle_record_summary(*, note: str, instructions: str = "", job_id: str = ""
         raise ValueError("this note has no transcript to read")
 
     state.progress_start(job_id)
-    state.progress_update(job_id, stage="summarizing",
-                          label="Extracting the facts",
+    state.progress_update(job_id, stage="summarizing", label="Writing notes",
                           detail="The local model is re-reading the transcript")
     activity = (lambda kind, chunk: state.progress_update(
-        job_id, stage="summarizing", label="Extracting the facts",
+        job_id, stage="summarizing", label="Writing notes",
         detail="Live local-model activity", kind=kind, text=chunk)) if job_id else None
 
     # Every knob matches the recording path, because this IS the recording path re-run: the
-    # resident at its one context size, and thinking on (ratified 2026-08-26, lectures).
+    # resident at its one context size.
     clean_notes, note_images = pipeline._extract_note_images(
         parts["notes"], vault, note_rel=str(src.relative_to(vault)))
-    s = facts.extract(parts["transcript"], model=llm.RECORD_MODEL,
-                      num_ctx=llm.RECORD_CTX, think=True, on_activity=activity,
-                      notes=clean_notes, instructions=instructions,
-                      images=note_images or None)
-    if not s.valid:
-        state.progress_update(job_id, stage="failed", label="Retry failed",
-                              detail=s.error)
-        raise ValueError(f"the facts could not be rewritten: {s.error}")
+    written = notes.write(parts["transcript"], notes=clean_notes, images=note_images or None,
+                          instructions=instructions,
+                          type_tag=str(parse_frontmatter(text)[0].get("type") or "") or None,
+                          model=llm.RECORD_MODEL, num_ctx=llm.RECORD_CTX, on_activity=activity)
+    # ⚠ An empty answer is a failed answer: written, it removes the section and its fence,
+    # which is the one thing a failed retry promises not to do.
+    if not written.valid or not written.markdown.strip():
+        error = written.error or "the model returned no notes"
+        state.progress_update(job_id, stage="failed", label="Retry failed", detail=error)
+        raise ValueError(f"the notes could not be rewritten: {error}; what you had is untouched")
 
-    fm, _ = parse_frontmatter(text)
-    # The owner's typed notes confirm a fact as the transcript does.
-    sources = [parts["transcript"], parts["notes"]]
-    summary_md = facts.render(
-        s, sources, lecture=str(fm.get("type") or "") in facts.LECTURE_TYPES)
-    # ⚠ `valid` means SCHEMA-valid, and `Facts()` — every field empty — passes it and renders
-    # to "". Writing that removes the section and its fence, which is the one thing a failed
-    # retry promises not to do. An empty answer is a failed answer.
-    if not summary_md.strip():
-        state.progress_update(job_id, stage="failed", label="Retry failed",
-                              detail="the model found no facts")
-        raise ValueError("the facts could not be rewritten: the model returned none, so "
-                         "what you had is untouched")
     # The note as it stands NOW, not as it stood before the model started thinking. The lock
     # covers the read and the write, never the model call: holding it for the minutes a call
     # takes would hang their notes autosave on every blur.
     with state.note_lock(vault, note):
         current = state.reread_for_write(src, note)
         current = note_writer.replace_review_sections(
-            current, summary_md=summary_md, as_facts=True)
-        current = set_people(current, facts.people(s, sources))
+            current, summary_md=written.markdown, as_notes=True)
         note_writer.write_note_text(src, current)
     state.index_now(vault, str(src.relative_to(vault)), sweep=False)
-    state.progress_update(job_id, stage="done", label="Facts rewritten", detail="")
-    trace.record("record", {"stage": "facts-retry", "note": str(src),
+    state.progress_update(job_id, stage="done", label="Notes rewritten", detail="")
+    trace.record("record", {"stage": "notes-retry", "note": str(src),
                             "instructions": bool(instructions.strip()),
-                            "facts": facts.counts(s, sources), "stats": s.stats})
-    return {"note": str(src.relative_to(vault)), "summary": summary_md}
+                            "chars": len(written.markdown), "stats": written.stats})
+    return {"note": str(src.relative_to(vault)), "summary": written.markdown}
 
 
 def handle_record_apply(*, note: str, dest_dir: str, type_tag: str, topics: list[str],
@@ -143,7 +118,6 @@ def handle_record_apply(*, note: str, dest_dir: str, type_tag: str, topics: list
     whose ABSENCE is this vault's signal for "they declared this".
     """
     from . import note as note_writer
-    from ..capture import facts
     from ..vault.frontmatter import set_frontmatter
     from ..config import VAULT as _VAULT
 
@@ -153,14 +127,6 @@ def handle_record_apply(*, note: str, dest_dir: str, type_tag: str, topics: list
     # endpoint's path, and a bare acquire/release would leak the lock on the raise paths below.
     with state.note_lock(vault, note):
         text = src.read_text(encoding="utf-8")
-
-        # ⚠ The facts were rendered against the type the CARD guessed, and this is where they
-        # correct that guess. Measured in the live plugin 2026-08-26: a lecture whose card said
-        # otherwise kept its "Open questions" — the lecturer's rhetorical questions, sitting under
-        # a heading that makes them read as the owner's own. Deterministic, and it touches only the
-        # derived section; re-rendering properly would mean a second model call for a heading.
-        if type_tag in facts.LECTURE_TYPES:
-            summary_md = facts.drop_sections(summary_md, facts.LECTURE_HIDDEN)
 
         # `tags` moves with `type` or Obsidian's tag pane starts lying the moment they correct a
         # type on the card — the pane is the whole reason the field exists.

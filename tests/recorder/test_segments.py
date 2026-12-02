@@ -74,8 +74,8 @@ def test_a_transcribed_segment_is_not_transcribed_twice(tmp_path, monkeypatch):
         return transcribe.Transcript(text="the first forty minutes", model="fake",
                                      audio_seconds=2400.0, wall_seconds=90.0)
     monkeypatch.setattr(transcribe, "transcribe", fake_tx)
-    from slim.capture import facts as summarize_mod
-    monkeypatch.setattr(summarize_mod, "extract",
+    from slim.capture import notes
+    monkeypatch.setattr(notes, "write",
                         lambda *a, **k: (_ for _ in ()).throw(state.RecordCancelled()))
     first = _staged(tmp_path, "r-001.webm")
     state.progress_start("job-3")

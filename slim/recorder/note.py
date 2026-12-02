@@ -11,7 +11,7 @@ Layout, and each part of it is load-bearing:
 
     frontmatter        queryable. Type, topics and provenance — the fields code reads.
     slim-meeting block the inline Obsidian object; ordinary Markdown can continue after it.
-      <fenced summary> SLIM's opinion — blanked by chunk.strip_derived_blocks before ingestion.
+      <fenced notes>   SLIM's notes — blanked by chunk.strip_derived_blocks before ingestion.
       ## Notes         THEIR words, typed while recording. UNFENCED, therefore indexed.
       ## Transcript    the raw record. Never rewritten.
 """
@@ -22,10 +22,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from ..capture.notes import PROMPT_VERSION as RECORD_PROMPT_VERSION
 from ..index.chunk import SUMMARY_CLOSE, SUMMARY_OPEN, TRANSCRIPT_MARKER
 from ..config import VAULT
 
-RECORD_PROMPT_VERSION = "facts-v1"
 MEETING_BLOCK_LANGUAGE = "slim-meeting"
 # Where the plugin writes audio while a recording is in progress, and the ONLY directory whose
 # files a server-side path is allowed to consume and unlink. Mirrors STAGING_DIR in
@@ -102,12 +102,15 @@ _TRANSCRIPT_LINE = re.compile(rf"(?m)^{re.escape(TRANSCRIPT_MARKER)}[ \t]*\r?$")
 
 # The derived section's TEXT is group 1: after its heading and blank lines, up to the line
 # before the closing marker. One pattern for the reader and the splice. The heading is
-# `## Facts`; a note filed before facts carries `## Summary`, and both are read.
-FACTS_HEADING = "## Facts"
+# `## SLIM notes` (`## Notes` is the owner's own section); a note filed earlier carries
+# `## Facts` or `## Summary`, and all three are read.
+NOTES_HEADING = "## SLIM notes"
+_HEADINGS = r"## (?:SLIM notes|Facts|Summary)"
 _SUMMARY_RE = re.compile(
-    rf"^<!-- slim:summary[^\n]*-->\n## (?:Facts|Summary)\n+([\s\S]*?)\n{re.escape(SUMMARY_CLOSE)}",
+    rf"^<!-- slim:summary[^\n]*-->\n{_HEADINGS}\n+([\s\S]*?)\n{re.escape(SUMMARY_CLOSE)}",
     re.M)
-_HEADING_RE = re.compile(r"^<!-- slim:summary[^\n]*-->\n(## (?:Facts|Summary))$", re.M)
+_HEADING_RE = re.compile(rf"^<!-- slim:summary[^\n]*-->\n({_HEADINGS})$", re.M)
+_PROMPT_ATTR = re.compile(r'prompt="([^"]*)"')
 
 
 def _transcript_at(scope: str, fm_end: int = 0) -> int:
@@ -159,7 +162,7 @@ def read_review_sections(text: str) -> dict:
 
 
 def replace_review_sections(text: str, *, summary_md: str | None,
-                            notes_md: str | None = None, as_facts: bool = False) -> str:
+                            notes_md: str | None = None, as_notes: bool = False) -> str:
     """Replace only the editable review sections of a recorded note.
 
     Frontmatter and the transcript are sliced from the original string and returned unchanged.
@@ -168,8 +171,8 @@ def replace_review_sections(text: str, *, summary_md: str | None,
     never has to hand a section back just to leave it alone.
 
     The derived section keeps the heading and opener it has, so an edit to an old note's
-    summary leaves it a summary. ``as_facts`` is for a caller that has just extracted facts:
-    the section becomes `## Facts` under the current prompt version whatever it was.
+    summary leaves it a summary. ``as_notes`` is for a caller that has just written notes:
+    the section becomes `## SLIM notes` under the current prompt version whatever it was.
     """
     block = split_meeting_block(text)
     scope = block.body if block is not None else text
@@ -199,9 +202,9 @@ def replace_review_sections(text: str, *, summary_md: str | None,
 
     opener = re.search(r"^<!-- slim:summary[^\n]*-->$", scope[fm_end:transcript_at], re.M)
     had = _HEADING_RE.search(scope[fm_end:transcript_at])
-    summary_open = opener.group(0) if opener and not as_facts else (
+    summary_open = opener.group(0) if opener and not as_notes else (
         f'{SUMMARY_OPEN} prompt="{RECORD_PROMPT_VERSION}" -->')
-    heading = had.group(1) if had and not as_facts else FACTS_HEADING
+    heading = had.group(1) if had and not as_notes else NOTES_HEADING
 
     body = ""
     if summary_md.strip():
@@ -390,13 +393,28 @@ def transcript_span(text: str) -> tuple[int, int]:
     return offset + at + len(TRANSCRIPT_MARKER), offset + len(scope)
 
 
-def summary_spans(text: str) -> list[tuple[int, int]]:
-    """Where the TEXT of every well-formed derived summary block sits in `text` (inside its
-    fence, after `## Summary`), in order. The first is what `read_review_sections` returns."""
+def _derived_blocks(text: str) -> tuple[list[re.Match], int]:
+    """Every well-formed derived block above the transcript, in order, and the offset its
+    matches are relative to."""
     scope, offset, fm_end = _managed_scope(text)
     at = _transcript_at(scope, fm_end)
     end = _before_transcript(scope, at) if at >= 0 else len(scope)
-    return [(offset + m.start(1), offset + m.end(1)) for m in _SUMMARY_RE.finditer(scope, fm_end, end)]
+    return list(_SUMMARY_RE.finditer(scope, fm_end, end)), offset
+
+
+def summary_spans(text: str) -> list[tuple[int, int]]:
+    """Where the TEXT of every well-formed derived block sits in `text` (inside its fence,
+    after its heading), in order. The first is what `read_review_sections` returns."""
+    found, offset = _derived_blocks(text)
+    return [(offset + m.start(1), offset + m.end(1)) for m in found]
+
+
+def prompt_version(text: str) -> str:
+    """The `prompt="…"` the note's derived block was written under, "" when it has none: what
+    `slim notes --backfill` compares with the current version."""
+    found, _ = _derived_blocks(text)
+    attr = _PROMPT_ATTR.search(found[0].group(0).split("\n", 1)[0]) if found else None
+    return attr.group(1) if attr else ""
 
 
 def summary_openers(text: str) -> int:
@@ -459,11 +477,11 @@ def replace_summaries(text: str, summaries: list[str]) -> str:
 _NOTES_LINE = re.compile(r"(?m)^## Notes[ \t]*\r?$")
 
 
-def set_facts(text: str, facts_md: str) -> str:
-    """The note with its derived section replaced by these facts (as `capture.facts.render`
-    gives them), under `## Facts` and the current prompt version, and nothing else moved.
+def set_notes(text: str, notes_md: str) -> str:
+    """The note with its derived section replaced by these notes, under `## SLIM notes` and
+    the current prompt version, and nothing else moved.
 
-    A splice, for a note already filed (`slim facts --backfill`). ⚠ NOT
+    A splice, for a note already filed (`slim notes --backfill`). ⚠ NOT
     `replace_review_sections`, which rebuilds everything above the transcript from summary and
     notes and so drops text the owner wrote around them. A note with no derived section gets
     one just above `## Notes`, else above the transcript. Raises ValueError for a note this
@@ -478,12 +496,12 @@ def set_facts(text: str, facts_md: str) -> str:
     if len(found) > 1 or summary_openers(text) != len(found):
         raise ValueError("summary block: the note has a derived section this cannot replace")
     for marker in (SUMMARY_CLOSE, SUMMARY_OPEN):
-        facts_md = facts_md.replace(marker, "")
+        notes_md = notes_md.replace(marker, "")
     block = split_meeting_block(text)
-    if block is not None and _longest_backticks(facts_md) >= len(block.opener) - len(block.opener.lstrip("`")):
-        raise ValueError("the facts have a backtick run that would close the meeting block")
-    fence = (f'{SUMMARY_OPEN} prompt="{RECORD_PROMPT_VERSION}" -->\n{FACTS_HEADING}\n\n'
-             f"{facts_md.strip()}\n{SUMMARY_CLOSE}")
+    if block is not None and _longest_backticks(notes_md) >= len(block.opener) - len(block.opener.lstrip("`")):
+        raise ValueError("the notes have a backtick run that would close the meeting block")
+    fence = (f'{SUMMARY_OPEN} prompt="{RECORD_PROMPT_VERSION}" -->\n{NOTES_HEADING}\n\n'
+             f"{notes_md.strip()}\n{SUMMARY_CLOSE}")
     if found:
         a, b = offset + found[0].start(), offset + found[0].end()
         return text[:a] + fence + text[b:]
@@ -585,8 +603,7 @@ def render_note(*, title: str, when: datetime, type_tag: str, transcript: str,
                 filed_by_slim: bool, audio_sha256: str | list[str] = "", asr_model: str = "",
                 speakers_by: str = "",
                 audio_seconds: float | None = None,
-                pii: dict[str, object] | None = None,
-                people: list[str] | tuple[str, ...] = ()) -> str:
+                pii: dict[str, object] | None = None) -> str:
     """One recording's frontmatter.
 
     ⚠ THE KEY ORDER MATCHES inbox's `_render_note`. Two lanes write recordings, and when they
@@ -606,12 +623,8 @@ def render_note(*, title: str, when: datetime, type_tag: str, transcript: str,
           # a recorded note is invisible where every memo note shows up, which is exactly the
           # difference between the two lanes that they noticed.
           f"tags: [{type_tag}]",
-          f"topics: {_yaml_list(topics)}"]
-    if people:
-        # The names the facts check found in the transcript; the index keeps them so the
-        # copilot can list the recordings a person is in.
-        fm.append(f"people: {_yaml_list(list(people))}")
-    fm += ["origin: recorded", "review_status: pending"]
+          f"topics: {_yaml_list(topics)}",
+          "origin: recorded", "review_status: pending"]
     if asr_model:
         # Omitted rather than faked when transcription failed: an `asr_model` on a note with
         # no transcript would say a model produced the silence.
@@ -639,10 +652,14 @@ def render_note(*, title: str, when: datetime, type_tag: str, transcript: str,
         fm.append("filed_by: slim")
     fm.append("---")
 
+    # ⚠ The notes are the model's free Markdown: a fence marker in them would end the fence
+    # early and leave the rest outside it, indexed as if the owner had written it.
+    for marker in (SUMMARY_CLOSE, SUMMARY_OPEN):
+        summary_md = summary_md.replace(marker, "")
     managed: list[str] = []
     if summary_md.strip():
         managed += [f"{SUMMARY_OPEN} prompt=\"{RECORD_PROMPT_VERSION}\" -->",
-                    FACTS_HEADING, "", summary_md.strip(), SUMMARY_CLOSE, ""]
+                    NOTES_HEADING, "", summary_md.strip(), SUMMARY_CLOSE, ""]
     if notes_md.strip():
         # The draft is THEIR source text. Keep it byte-for-byte inside the Notes section — in
         # particular trailing spaces (Markdown hard breaks) and image embeds are meaningful.
@@ -658,7 +675,6 @@ def write_recording(*, audio_src: Path | list[Path], title: str, when: datetime,
                     asr_model: str = "", speakers_by: str = "",
                     audio_seconds: float | None = None,
                     pii: dict[str, object] | None = None,
-                    people: list[str] | tuple[str, ...] = (),
                     draft_src: Path | None = None,
                     vault: Path = VAULT) -> Recorded:
     from ..vault import notefile
@@ -684,7 +700,7 @@ def write_recording(*, audio_src: Path | list[Path], title: str, when: datetime,
                        filed_by_slim=filed_by_slim,
                        audio_sha256=digests if len(digests) > 1 else digest,
                        asr_model=asr_model, speakers_by=speakers_by, audio_seconds=audio_seconds,
-                       pii=pii, people=people)
+                       pii=pii)
 
     name = f"{notefile.local_date(when)}--{notefile.slug(title)}--{digest[:8]}.md"
     note = vault / dest_dir / name

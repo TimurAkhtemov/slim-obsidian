@@ -13,7 +13,7 @@ import pytest
 
 from slim import server, config
 from slim.recorder import state
-from slim.capture import facts, transcribe
+from slim.capture import notes, transcribe
 from slim.recorder import suggest
 from tests.recorder.fakes import _archive_in_tmp, _draft, _existing, _fakes, _staged  # noqa: F401
 
@@ -94,8 +94,8 @@ def test_record_cancel_is_409_and_ends_cancelled(server_url, tmp_path, monkeypat
     def cancel_midway(*a, **k):
         assert post(server_url, "/api/record/cancel", {"job_id": "job-c"}) == \
             (200, {"cancelling": True})
-        return facts.Facts(other=["never used"])
-    monkeypatch.setattr(facts, "extract", cancel_midway)
+        return notes.Notes(True, "never used")
+    monkeypatch.setattr(notes, "write", cancel_midway)
     audio, draft = _staged(tmp_path), _draft(tmp_path)
     status, body = post(server_url, "/api/record", {
         "audio": audio, "draft": draft, "type": "lecture", "title": "T", "job_id": "job-c"})
@@ -223,18 +223,18 @@ def test_append_errors_are_400_and_a_full_queue_503(server_url, tmp_path, monkey
 
 def test_summary_rewrites_and_ends_done(server_url, tmp_path, monkeypatch):
     r = _existing(tmp_path, monkeypatch)
-    monkeypatch.setattr(facts, "extract",
-                        lambda *a, **k: facts.Facts(other=["A fresh summary."]))
+    monkeypatch.setattr(notes, "write", lambda *a, **k: notes.Notes(True, "A fresh summary."))
     status, body = post(server_url, "/api/record/summary", {
         "note": str(r.note.relative_to(tmp_path)), "job_id": "sum-ok"})
     assert status == 200 and "A fresh summary." in body["summary"]
     _, job = progress(server_url, "sum-ok")
-    assert (job["stage"], job["label"], job["done"]) == ("done", "Facts rewritten", False)
+    assert (job["stage"], job["label"], job["done"]) == ("done", "Notes rewritten", False)
 
 
 def test_summary_failure_is_400_and_ends_failed(server_url, tmp_path, monkeypatch):
     r = _existing(tmp_path, monkeypatch)
-    monkeypatch.setattr(facts, "extract", lambda *a, **k: facts.Facts())
+    monkeypatch.setattr(notes, "write",
+                        lambda *a, **k: notes.Notes(False, error="the model returned no notes"))
     status, body = post(server_url, "/api/record/summary", {
         "note": str(r.note.relative_to(tmp_path)), "job_id": "sum-bad"})
     assert status == 400 and "untouched" in body["error"]

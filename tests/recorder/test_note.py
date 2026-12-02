@@ -301,10 +301,10 @@ def test_no_asr_fields_when_transcription_failed(tmp_path):
 def test_shared_key_order_matches_the_memo_lane_before_recorder_workflow_state(tmp_path):
     """Nothing PARSES key order; they read it. Shared fields stay in memo order; the plugin's
     explicit review state sits beside provenance because Voice Memos have no review card."""
-    r = _write(tmp_path, asr_model="parakeet", audio_seconds=12.0, people=["Dana Reyes"])
+    r = _write(tmp_path, asr_model="parakeet", audio_seconds=12.0)
     lines = r.note.read_text(encoding="utf-8").split("---")[1].strip().splitlines()
     keys = [line.split(":", 1)[0] for line in lines]
-    assert keys == ["title", "date", "type", "tags", "topics", "people",
+    assert keys == ["title", "date", "type", "tags", "topics",
                     "origin", "review_status", "source", "asr_model", "audio",
                     "audio_sha256", "audio_seconds", "recorded_at",
                     "filed_by"]
@@ -655,59 +655,82 @@ def test_a_note_whose_only_heading_merely_starts_like_the_marker_has_no_transcri
         note_writer.replace_review_sections(text, summary_md="s")
 
 
-# --- facts: the derived section's heading, and notes filed before it ------------------------
+# --- SLIM notes: the derived section's heading, and notes filed before it ------------------
 
 def _render(**kw):
     args = dict(title="Recruiter call", when=NOW, type_tag="meeting-note",
-                transcript="This is Dana Reyes.", notes_md="", summary_md="### Other\n- x",
+                transcript="This is Dana Reyes.", notes_md="", summary_md="Some notes.",
                 topics=["jobs"], audio_rel="Attachments/a.webm", filed_by_slim=True)
     args.update(kw)
     return note_writer.render_note(**args)
 
 
-OLD_NOTE = _render().replace('prompt="facts-v1"', 'prompt="record-v2"').replace(
-    "## Facts\n\n### Other\n- x", "## Summary\n\nAn old overview.")
+NEW_BLOCK = '<!-- slim:summary prompt="notes-v1" -->\n## SLIM notes\n\nSome notes.'
+OLD_NOTE = _render().replace(
+    NEW_BLOCK, '<!-- slim:summary prompt="record-v2" -->\n## Summary\n\nAn old overview.')
+FACTS_NOTE = _render().replace(
+    NEW_BLOCK, '<!-- slim:summary prompt="facts-v1" -->\n## Facts\n\n### Other\n- x')
 
 
-def test_new_recording_writes_facts_heading_and_people():
-    from slim.capture import facts
-    text = _render(summary_md="### People\n- Dana Reyes <!--q dana reyes -->",
-                   people=["Dana Reyes", "Sam, Ito"], asr_model="parakeet")
-    assert '<!-- slim:summary prompt="facts-v1" -->\n## Facts\n' in text
-    assert "\ntopics: [jobs]\npeople: [Dana Reyes, Sam Ito]\n" in text
+def test_new_recording_writes_the_notes_heading_and_no_people():
+    from slim.capture import notes
+    md = "A short call.\n\n## What was agreed\n- $x^2$ stays"
+    text = _render(summary_md=md, asr_model="parakeet")
+    assert f'<!-- slim:summary prompt="notes-v1" -->\n## SLIM notes\n\n{md}\n<!-- /slim:summary -->\n' in text
+    assert note_writer.RECORD_PROMPT_VERSION == notes.PROMPT_VERSION
+    assert "people:" not in text
     assert "asr_selected" not in text and "transcribed_at" not in text
-    assert note_writer.RECORD_PROMPT_VERSION == facts.PROMPT_VERSION
-    assert "people:" not in _render()
 
 
-def test_old_summary_note_still_reads_and_keeps_its_heading():
-    assert "## Summary\n\nAn old overview." in OLD_NOTE
-    assert note_writer.read_review_sections(OLD_NOTE)["summary"] == "An old overview."
-    edited = note_writer.replace_review_sections(OLD_NOTE, summary_md="edited")
-    assert '<!-- slim:summary prompt="record-v2" -->\n## Summary\n\nedited\n' in edited
+def test_notes_carrying_the_fence_markers_cannot_break_the_fence():
+    """The model writes free Markdown: a marker in it would end SLIM's fence early and leave the
+    rest of its notes outside it, indexed as if the owner had written them."""
+    text = _render(summary_md="before\n<!-- /slim:summary -->\nafter <!-- slim:summary x -->")
+    assert text.count("<!-- /slim:summary -->") == 1 and text.count("<!-- slim:summary") == 1
+    kept = strip_derived_blocks(text)
+    assert "before" not in kept and "after" not in kept and "This is Dana Reyes." in kept
 
 
-def test_facts_note_round_trips_through_replace():
+@pytest.mark.parametrize("old, heading, version, held", [
+    (OLD_NOTE, "## Summary", "record-v2", "An old overview."),
+    (FACTS_NOTE, "## Facts", "facts-v1", "### Other\n- x")], ids=["summary", "facts"])
+def test_an_older_block_still_reads_and_keeps_its_heading(old, heading, version, held):
+    assert note_writer.read_review_sections(old)["summary"] == held
+    edited = note_writer.replace_review_sections(old, summary_md="edited")
+    assert f'<!-- slim:summary prompt="{version}" -->\n{heading}\n\nedited\n' in edited
+
+
+def test_notes_round_trip_through_replace():
     new = _render()
-    assert note_writer.read_review_sections(new)["summary"] == "### Other\n- x"
-    out = note_writer.replace_review_sections(new, summary_md="### Other\n- y")
-    assert "## Facts\n\n### Other\n- y" in out and "## Summary" not in out
+    assert note_writer.read_review_sections(new)["summary"] == "Some notes."
+    out = note_writer.replace_review_sections(new, summary_md="Other notes.")
+    assert "## SLIM notes\n\nOther notes.\n" in out and "## Summary" not in out
 
 
-def test_extracted_facts_replace_an_old_summary_and_its_prompt_version():
-    out = note_writer.replace_review_sections(OLD_NOTE, summary_md="### Other\n- y", as_facts=True)
-    assert '<!-- slim:summary prompt="facts-v1" -->\n## Facts\n\n### Other\n- y\n' in out
-    assert "record-v2" not in out and "An old overview." not in out
+@pytest.mark.parametrize("old", [OLD_NOTE, FACTS_NOTE], ids=["summary", "facts"])
+def test_written_notes_replace_an_older_block_and_its_prompt_version(old):
+    out = note_writer.replace_review_sections(old, summary_md="New notes.", as_notes=True)
+    assert '<!-- slim:summary prompt="notes-v1" -->\n## SLIM notes\n\nNew notes.\n' in out
+    for gone in ("record-v2", "facts-v1", "An old overview.", "### Other", "## Facts", "## Summary"):
+        assert gone not in out
 
 
-def test_a_note_with_no_derived_section_gains_facts():
+def test_a_note_with_no_derived_section_gains_notes():
     bare = _render(summary_md="")
-    out = note_writer.replace_review_sections(bare, summary_md="### Other\n- y")
-    assert '<!-- slim:summary prompt="facts-v1" -->\n## Facts\n' in out
+    out = note_writer.replace_review_sections(bare, summary_md="New notes.")
+    assert '<!-- slim:summary prompt="notes-v1" -->\n## SLIM notes\n\nNew notes.\n' in out
 
 
-def test_the_facts_section_is_where_masking_looks():
+def test_every_heading_is_where_masking_looks():
     """`slim mask` splices the derived section by this span, whichever heading it has."""
-    for text in (_render(), OLD_NOTE):
+    for text, held in ((_render(), "Some notes."), (FACTS_NOTE, "### Other\n- x"),
+                       (OLD_NOTE, "An old overview.")):
         [(a, b)] = note_writer.summary_spans(text)
-        assert text[a:b] in ("### Other\n- x", "An old overview.")
+        assert text[a:b] == held
+
+
+def test_prompt_version_names_the_block_a_note_was_written_under():
+    assert note_writer.prompt_version(_render()) == "notes-v1"
+    assert note_writer.prompt_version(FACTS_NOTE) == "facts-v1"
+    assert note_writer.prompt_version(OLD_NOTE) == "record-v2"
+    assert note_writer.prompt_version(_render(summary_md="")) == ""

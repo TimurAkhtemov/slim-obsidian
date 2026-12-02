@@ -109,7 +109,7 @@ def test_record_renders_a_subsequence_of_the_canonical_order():
         transcript="x", notes_md="", summary_md="", topics=["b"],
         audio_rel="Attachments/Recordings/x.webm", filed_by_slim=True,
         audio_sha256="d" * 64, asr_model="parakeet", speakers_by="channels",
-        audio_seconds=1.0, people=["Dana Reyes"],
+        audio_seconds=1.0,
         pii={"pii_masked": ["ssn:1"], "pii_by": "pii-1", "pii_partial": ["audio", "password"]})
     keys = [l.split(":", 1)[0] for l in text.split("---")[1].strip().splitlines()]
     assert set(keys) - set(frontmatter.FRONTMATTER_ORDER) == set(), keys
