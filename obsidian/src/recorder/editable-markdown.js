@@ -43,26 +43,6 @@ function stampSourceAtoms(root, markdown) {
   }
 }
 
-/* A fact's quote is an HTML comment at the end of its list line, and the renderer keeps no
- * comment in the tree, so the serializer below would drop every quote on the first keystroke:
- * a fact without its quote can no longer be checked, and is never indexed. Each rendered item
- * keeps its line's comment on `data-slim-quote`, and `markdownFromEditable` writes it back.
- * Stamped only when the tree matches the source line for line.
- */
-const QUOTE_COMMENT = /[ \t]*(<!--q.*?-->)[ \t]*$/;
-
-function stampFactQuotes(root, markdown) {
-  if (!root || typeof root.querySelectorAll !== "function") return;
-  const lines = String(markdown || "").split("\n").filter((line) => /^\s*(?:[-*+]|\d+\.)\s/.test(line));
-  if (!lines.some((line) => QUOTE_COMMENT.test(line))) return;
-  const items = Array.from(root.querySelectorAll("li"));
-  if (items.length !== lines.length) return;
-  items.forEach((item, i) => {
-    const found = lines[i].match(QUOTE_COMMENT);
-    if (found && typeof item.setAttribute === "function") item.setAttribute("data-slim-quote", found[1]);
-  });
-}
-
 function inlineMarkdown(node) {
   if (!node) return "";
   if (node.nodeType === 3) return node.nodeValue || "";
@@ -96,9 +76,8 @@ function markdownFromEditable(root) {
       // A task item's box is an <input>, which has no text: its state is on the item.
       const task = attr("data-task");
       const box = task != null ? `[${String(task).trim() || " "}] ` : "";
-      const quote = attr("data-slim-quote");
       const marker = ordered ? `${i + 1}.` : "-";
-      const line = `${"\t".repeat(depth)}${marker} ${box}${own.join("").trim()}${quote ? ` ${quote}` : ""}`;
+      const line = `${"\t".repeat(depth)}${marker} ${box}${own.join("").trim()}`;
       return [line, ...inner].join("\n");
     }).join("\n");
   };
@@ -117,5 +96,5 @@ function markdownFromEditable(root) {
     .filter((part) => part.trim()).join("\n\n").trim();
 }
 
-module.exports = { markdownBlockShortcut, SOURCE_ATOM, stampSourceAtoms, stampFactQuotes, inlineMarkdown,
+module.exports = { markdownBlockShortcut, SOURCE_ATOM, stampSourceAtoms, inlineMarkdown,
         markdownFromEditable };

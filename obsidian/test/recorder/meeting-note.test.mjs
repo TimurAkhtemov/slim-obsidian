@@ -11,8 +11,8 @@ import { fileURLToPath } from "node:url";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const require = createRequire(import.meta.url);
-const { embedLegacyMeetingBlock, renderPassiveMeetingBlock, splitMeetingNote, factQuotes, findQuote,
-        markQuote, wireFactQuotes } = require("../../src/recorder/meeting-note.js");
+const { embedLegacyMeetingBlock, renderPassiveMeetingBlock, splitMeetingNote,
+        withoutQuoteComments } = require("../../src/recorder/meeting-note.js");
 
 test("the meeting parser retains the complete existing frontmatter byte-for-byte", () => {
   // `index_terms` is RETIRED (deleted 2026-08-26) and stays in this fixture on purpose: the
@@ -88,11 +88,11 @@ const FACTS = [
 ].join("\n");
 const TRANSCRIPT = "**Them:** Hi, this is Dana Reyes, I'm the recruiter.\n\n**Me:** Nice to meet you.";
 
-test("the parser reads a facts section and an old summary the same way", () => {
-  for (const heading of ["## Facts", "## Summary"]) {
+test("the parser reads SLIM notes, an older facts section and an old summary the same way", () => {
+  for (const heading of ["## SLIM notes", "## Facts", "## Summary"]) {
     const parts = splitMeetingNote([
       "---", "title: T", "---", "", "````slim-meeting",
-      "<!-- slim:summary prompt=\"facts-v1\" -->", heading, "", "### Other", "- x",
+      "<!-- slim:summary prompt=\"notes-v1\" -->", heading, "", "### Other", "- x",
       "<!-- /slim:summary -->", "", "## Transcript", "Words.", "````", "",
     ].join("\n"));
     assert.equal(parts.summary, "### Other\n- x", heading);
@@ -100,71 +100,37 @@ test("the parser reads a facts section and an old summary the same way", () => {
   }
 });
 
-test("the first tab is Facts, and a fact's quote is never shown as text", () => {
+test("the first tab is SLIM notes and renders the block's Markdown", () => {
   const block = fakeContentEl();
-  const source = ["<!-- slim:summary prompt=x -->", "## Facts", "", FACTS, "<!-- /slim:summary -->", "",
-                  "## Transcript", TRANSCRIPT].join("\n");
+  const notes = "### Plan\n\n- Dana Reyes is the recruiter\n- send references by Friday";
+  const source = ["<!-- slim:summary prompt=\"notes-v1\" -->", "## SLIM notes", "", notes,
+                  "<!-- /slim:summary -->", "", "## Transcript", TRANSCRIPT].join("\n");
   renderPassiveMeetingBlock({}, {}, block, source, "Notes/call.md");
   const tabs = findClass(block, "slim-object-tabs");
-  assert.deepEqual(tabs.children.map((tab) => tab.options.text), ["Facts", "My notes", "Transcript"]);
-  assert.equal(findClass(block, "slim-object-section-label").options.text, "Facts from this recording");
-  const shown = findClass(block, "slim-rendered-markdown").text;
-  assert.ok(!shown.includes("<!--q"), shown);
-  assert.match(shown, /- Dana Reyes — recruiter\n- Sam Ito \*\(unconfirmed\)\*\n/);
+  assert.deepEqual(tabs.children.map((tab) => tab.options.text), ["SLIM notes", "My notes", "Transcript"]);
+  assert.equal(findClass(block, "slim-object-section-label").options.text, "SLIM's notes");
+  assert.equal(findClass(block, "slim-rendered-markdown").text, notes);
 });
 
-test("each list line gives up its quote, in order", () => {
-  const { markdown, quotes } = factQuotes(FACTS);
-  assert.deepEqual(quotes, ["this is dana reyes i'm the recruiter", "our director sam ito will join",
-                            "", "", ""]);      // a screenshot, an empty quote and a typed line open nothing
-  assert.ok(!markdown.includes("<!--"));
-  assert.equal(markdown.split("\n").length, FACTS.split("\n").length);
-});
-
-test("a quote is found in the transcript through case and punctuation", () => {
-  const hit = findQuote(TRANSCRIPT, "this is dana reyes i'm the recruiter");
-  assert.equal(TRANSCRIPT.slice(hit.start, hit.end), "this is Dana Reyes, I'm the recruiter");
-  assert.equal(findQuote(TRANSCRIPT, "our director sam ito will join"), null);
-  assert.equal(findQuote(TRANSCRIPT, ""), null);
-  assert.equal(findQuote(TRANSCRIPT, " -- "), null);
-});
-
-test("the found words are marked in the transcript, within one paragraph", () => {
-  assert.equal(markQuote(TRANSCRIPT, "this is dana reyes"),
-               "**Them:** Hi, <mark class=\"slim-quote-hit\">this is Dana Reyes</mark>, I'm the recruiter.\n\n**Me:** Nice to meet you.");
-  // A quote that runs across speakers is marked up to the paragraph break, so the mark closes.
-  const across = markQuote(TRANSCRIPT, "the recruiter nice to meet");
-  assert.match(across, /<mark class="slim-quote-hit">the recruiter\.<\/mark>\n\n\*\*Me:\*\*/);
-  assert.equal(markQuote(TRANSCRIPT, "never said"), TRANSCRIPT);
-});
-
-test("clicking a fact whose words are in the transcript opens them; any other does nothing", () => {
-  const items = [0, 1, 2].map(() => ({ classes: new Set(), events: {},
-    classList: { add(c) { items.find((i) => i.classList === this).classes.add(c); } },
-    addEventListener(name, fn) { this.events[name] = fn; } }));
-  const root = { querySelectorAll: (selector) => (selector === "li" ? items : []) };
-  const opened = [];
-  wireFactQuotes(root, ["this is dana reyes", "our director sam ito will join", ""], TRANSCRIPT,
-                 (quote) => opened.push(quote));
-  assert.ok(items[0].events.click && !items[1].events.click && !items[2].events.click);
-  assert.ok(items[0].classes.has("slim-fact-quoted") && !items[1].classes.has("slim-fact-quoted"));
-  items[0].events.click({ target: {} });
-  assert.deepEqual(opened, ["this is dana reyes"]);
-  // A list the renderer shaped differently is left alone, not wired to the wrong lines.
-  const other = [{ addEventListener() { throw new Error("wired"); } }];
-  wireFactQuotes({ querySelectorAll: () => other }, ["a", "b"], TRANSCRIPT, () => {});
-});
-
-test("a clicked fact shows its words marked on the Transcript tab until a tab is chosen", () => {
+test("an older fact's quote comment is never rendered, and nothing is clickable as a quote", () => {
   const block = fakeContentEl();
   const source = ["<!-- slim:summary prompt=x -->", "## Facts", "", FACTS, "<!-- /slim:summary -->", "",
                   "## Transcript", TRANSCRIPT].join("\n");
   const control = renderPassiveMeetingBlock({}, {}, block, source, "Notes/call.md");
-  control.openQuote("this is dana reyes");
-  assert.match(findClass(block, "slim-rendered-markdown").text, /<mark class="slim-quote-hit">this is Dana Reyes<\/mark>/);
-  const tabs = findClass(block, "slim-object-tabs");
-  tabs.children.find((tab) => tab.options.text === "Transcript").events.click();
+  assert.equal(control, undefined, "no openQuote");
+  const shown = findClass(block, "slim-rendered-markdown").text;
+  assert.ok(!shown.includes("<!--"), shown);
+  assert.match(shown, /- Dana Reyes — recruiter\n- Sam Ito \*\(unconfirmed\)\*\n/);
+  assert.equal(shown.split("\n").length, FACTS.split("\n").length);
+  assert.ok(!JSON.stringify(block, (k, v) => (typeof v === "function" ? undefined : v)).includes("slim-fact-quoted"));
+  // The Transcript tab shows the words as filed, with no mark in them.
+  findClass(block, "slim-object-tabs").children.find((tab) => tab.options.text === "Transcript").events.click();
   assert.equal(findClass(block, "slim-rendered-markdown").text, TRANSCRIPT);
+});
+
+test("withoutQuoteComments takes the comment off each line and nothing else", () => {
+  assert.equal(withoutQuoteComments("- a <!--q said a -->\n- b\n- [ ] c <!--q -->"), "- a\n- b\n- [ ] c");
+  assert.equal(withoutQuoteComments(""), "");
 });
 
 test("provenance properties are hidden from the Properties view; tags stay", () => {
@@ -176,13 +142,4 @@ test("provenance properties are hidden from the Properties view; tags stay", () 
     assert.ok(rule[1].includes(`.metadata-property[data-property-key="${key}"]`), key);
   }
   assert.ok(!rule[1].includes('"tags"') && !rule[1].includes('"people"'));
-});
-
-test("a quote is found across a speaker label and by the first piece of an elision", () => {
-  const said = "**Me:** we did reduce\n\n**Them:** it from about 700\n\n**Me:** employees";
-  const hit = findQuote(said, "reduce it from about 700 employees");
-  assert.equal(said.slice(hit.start, hit.end), "reduce\n\n**Them:** it from about 700\n\n**Me:** employees");
-  assert.equal(findQuote(said, "me we did reduce"), null);
-  const piece = findQuote(TRANSCRIPT, "this is Dana Reyes... nice to meet you");
-  assert.equal(TRANSCRIPT.slice(piece.start, piece.end), "this is Dana Reyes");
 });

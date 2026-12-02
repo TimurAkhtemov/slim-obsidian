@@ -986,12 +986,3 @@
 .metadata-property[data-property-key="audio_sha256"] {
   display: none;
 }
-
-/* A fact whose words were found in the transcript: a click opens them there. */
-.slim-rendered-markdown li.slim-fact-quoted { cursor: pointer; }
-.slim-rendered-markdown li.slim-fact-quoted:hover { background: var(--background-modifier-hover); }
-.slim-transcript mark.slim-quote-hit {
-  background: var(--text-highlight-bg);
-  color: inherit;
-  border-radius: 2px;
-}

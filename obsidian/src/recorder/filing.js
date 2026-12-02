@@ -324,7 +324,7 @@ module.exports = {
         // "Live local-model activity", which says nothing. The seconds are what make a
         // minute-long wait read as progress rather than a stall.
         const elapsed = Math.round((Date.now() - this.retryStartedAt) / 1000);
-        const label = progress.label || "Extracting the facts";
+        const label = progress.label || "Writing notes";
         this.retryStatus = `${label}… ${elapsed}s`;
         // ⚠ IN PLACE, NEVER render(). This fires every 600 ms while the state is card or
         // finished — the states whose DOM holds the live notes editor, the summary editor and
@@ -350,7 +350,7 @@ module.exports = {
       // ⚠ The old summary stays. A retry that blanks a good summary because the model died is
       // the recorder reporting a loss as progress, which is its worst failure mode.
       console.error("[slim] retry summary", e);
-      new Notice(`SLIM: the facts were not rewritten — ${e.message || e}`);
+      new Notice(`SLIM: the notes were not rewritten — ${e.message || e}`);
     } finally {
       if (stop) stop();
       this.retrying = false;

@@ -1,8 +1,11 @@
 // The meeting block's screens: processing, review, errors, the card.
 import assert from "node:assert/strict";
 import test from "node:test";
+import { createRequire } from "node:module";
 import { fakeContentEl, findClass, notices } from "../fakes.mjs";
 import { fileBackedView, findButton, view } from "../recorder-harness.mjs";
+
+const require = createRequire(import.meta.url);
 
 test("AI summary renders as Markdown until the user enters edit mode", () => {
   const v = view();
@@ -301,3 +304,43 @@ test("the masking stage shows its label like its neighbours", () => {
   v.renderProcessing(root);
   assert.equal(findClass(root, "slim-thinking-stage").options.text, "Masking sensitive details");
 });
+
+// A card reopened on a filed note must send the block it found, whatever heading it has. The
+// parser once read a `## SLIM notes` block as an empty summary, and Apply then sent "" and the
+// server deleted the notes. A `## Facts` block must come back with its quote comments untouched.
+for (const [heading, body] of [
+  ["## SLIM notes", "### Plan\n\n- send references by Friday\n- Dana Reyes is the recruiter"],
+  ["## Facts", "### People\n\n- Dana Reyes <!--q this is dana reyes -->\n- typed line"],
+  ["## Summary", "A plain summary."],
+]) {
+  test(`Apply on a reopened ${heading} card sends the block unchanged`, async () => {
+    const v = view();
+    const text = [
+      "---", "title: T", "---", "", "````slim-meeting",
+      `<!-- slim:summary prompt="notes-v1" -->`, heading, "", body, "<!-- /slim:summary -->", "",
+      "## Notes", "mine", "", "## Transcript", "raw", "````", "",
+    ].join("\n");
+    v.state = "finished";
+    v.activeTab = "summary";
+    v.filedNotePath = "Notes/x.md";
+    v.saveDraft = async () => {};
+    v.loadNoteParts = async () => { v.noteParts = require("../../src/recorder/meeting-note.js").splitMeetingNote(text); return v.noteParts; };
+    await v.loadNoteParts();
+    v.result = { title: "T", summary: body, notes_md: "mine",
+      card: { dest_dir: "Notes", type_tag: "lecture", topics: [], folders: [] } };
+    const root = fakeContentEl();
+    v.contentEl = root;
+    v.render();
+    // The first tab shows the block, never a quote comment.
+    assert.ok(!findClass(root, "slim-rendered-markdown").text.includes("<!--q"));
+
+    await findButton(root, "Edit review details").events.click();
+    v.edited = true;                                  // they changed the folder, not the notes
+    let sent = null;
+    v.plugin.applyCard = async (value) => { sent = value; return {}; };
+    await v.applyCard();
+
+    assert.equal(sent.summary_md, body);
+    assert.notEqual(sent.summary_md, "");
+  });
+}

@@ -75,8 +75,9 @@ function splitMeetingNote(text) {
       tail = afterOpen.slice(close.index + close[0].length);
     }
   }
-  // `## Facts`; a note filed before facts carries `## Summary`, and both are this tab's text.
-  const summaryMatch = managed.match(/<!-- slim:summary[^\n]*-->\s*\n## (?:Facts|Summary)\s*\n([\s\S]*?)\n<!-- \/slim:summary -->/);
+  // `## SLIM notes`; a note filed before them carries `## Facts` or `## Summary`: all three are
+  // this tab's text (and, on Apply, the text that is sent back unchanged).
+  const summaryMatch = managed.match(/<!-- slim:summary[^\n]*-->\s*\n## (?:SLIM notes|Facts|Summary)\s*\n([\s\S]*?)\n<!-- \/slim:summary -->/);
   const notesMatch = managed.match(/(?:^|\n)## Notes\s*\n([\s\S]*?)(?=\n## Transcript\s*(?:\n|$))/);
   const transcriptMatch = managed.match(/(?:^|\n)## Transcript\s*\n([\s\S]*)$/);
   return {
@@ -116,74 +117,14 @@ function embedLegacyMeetingBlock(text) {
   return `${before}${before ? "\n\n" : ""}${fence}slim-meeting\n${body}\n${fence}\n\n`;
 }
 
-/* A FACT'S QUOTE. Each fact is one list line ending in `<!--q … -->`: the transcript words it
- * rests on (`slim/vault/facts.py` owns the format). The reader never shows the comment; it
- * keeps each line's quote so a click on the fact can open those words in the transcript.
- * `screenshot` marks a fact read from an image, which has no words to open.
+/* An older note's facts each end in a `<!--q … -->` comment (the words the fact rested on).
+ * Nothing reads them here any more; the view just never shows them. The saved text keeps them
+ * until the owner edits the block.
  */
-const FACT_QUOTE = /[ \t]*<!--q(.*?)-->[ \t]*$/;
-const LIST_LINE = /^\s*(?:[-*+]|\d+\.)\s/;
+const QUOTE_COMMENT = /[ \t]*<!--q.*?-->[ \t]*$/gm;
 
-function factQuotes(markdown) {
-  const quotes = [];
-  const lines = String(markdown || "").split("\n").map((line) => {
-    const found = line.match(FACT_QUOTE);
-    const quote = found ? found[1].trim().replace(/\s+/g, " ") : "";
-    if (LIST_LINE.test(line)) quotes.push(quote === "screenshot" ? "" : quote);
-    return found ? line.slice(0, found.index) : line;
-  });
-  return { markdown: lines.join("\n"), quotes };
-}
-
-// The words of a text as the server's check compares them (`vault.facts.normalize`): case and
-// punctuation gone. Each keeps where it sits, so a match can be shown in the original.
-function quoteWords(text) {
-  // A speaker label is not a word anyone said: blanked in place, so positions still hold.
-  const said = String(text || "").replace(/\*\*(?:Me|Them):\*\*/g, (label) => " ".repeat(label.length));
-  return Array.from(said.matchAll(/[\p{L}\p{N}\p{M}]+/gu),
-                    (m) => ({ word: m[0].toLowerCase(), start: m.index, end: m.index + m[0].length }));
-}
-
-function findQuote(transcript, quote) {
-  // A quote stitched with "..." opens at its first piece.
-  const first = String(quote || "").split(/\.{3,}|…/).find((piece) => quoteWords(piece).length) || "";
-  const wanted = quoteWords(first).map((w) => w.word);
-  const words = quoteWords(transcript);
-  if (!wanted.length) return null;
-  for (let i = 0; i + wanted.length <= words.length; i += 1) {
-    if (words[i].word !== wanted[0]) continue;
-    let j = 1;
-    while (j < wanted.length && words[i + j].word === wanted[j]) j += 1;
-    if (j === wanted.length) return { start: words[i].start, end: words[i + j - 1].end };
-  }
-  return null;
-}
-
-// The transcript with the quote's words wrapped in a <mark>. The mark stays inside one
-// paragraph: across a blank line the renderer would leave it open.
-function markQuote(transcript, quote) {
-  const text = String(transcript || "");
-  const hit = findQuote(text, quote);
-  if (!hit) return text;
-  const stop = text.slice(hit.start, hit.end).search(/\r?\n\s*\r?\n/);
-  const end = stop >= 0 ? hit.start + stop : hit.end;
-  return `${text.slice(0, hit.start)}<mark class="slim-quote-hit">${text.slice(hit.start, end)}</mark>${text.slice(end)}`;
-}
-
-// Make each rendered fact whose words are in the transcript open them. The i-th list item is
-// the i-th list line; a tree that does not match line for line is left alone.
-function wireFactQuotes(root, quotes, transcript, onQuote) {
-  if (!root || typeof root.querySelectorAll !== "function" || !onQuote) return;
-  const items = Array.from(root.querySelectorAll("li"));
-  if (items.length !== quotes.length) return;
-  items.forEach((item, i) => {
-    if (!quotes[i] || !findQuote(transcript, quotes[i])) return;
-    if (item.classList && typeof item.classList.add === "function") item.classList.add("slim-fact-quoted");
-    item.addEventListener("click", (e) => {
-      if (e && e.target && typeof e.target.closest === "function" && e.target.closest("a, input")) return;
-      onQuote(quotes[i]);
-    });
-  });
+function withoutQuoteComments(markdown) {
+  return String(markdown || "").replace(QUOTE_COMMENT, "");
 }
 
 /* ONE tabbed reader for a meeting note (2026-09-03). Two surfaces show the same three tabs —
@@ -195,13 +136,12 @@ function wireFactQuotes(root, quotes, transcript, onQuote) {
  * `editable` says which surface this is. False is the plain read-only reader; true means the
  * caller supplies `summaryPane`/`notesPane` and owns what goes inside them.
  *
- * The first tab is the recording's facts (the tab's id stays `summary`, as the wire field
- * does). `onQuote(quote)` is called when a fact is clicked; `quote` is the one to show marked
- * on the Transcript tab. The caller owns both, as it owns `activeTab`.
+ * The first tab is SLIM's notes on the recording (the tab's id stays `summary`, as the wire
+ * field does). The caller owns `activeTab`.
  */
 function renderMeetingTabs(app, el, parts, sourcePath, {
   editable = false, component = null, activeTab = "summary", onTab = null,
-  summaryPane = null, notesPane = null, onQuote = null, quote = "",
+  summaryPane = null, notesPane = null,
 } = {}) {
   const renderMarkdown = (target, markdown) => {
     if (!markdown) {
@@ -217,13 +157,9 @@ function renderMeetingTabs(app, el, parts, sourcePath, {
     target.setText(markdown);
     return undefined;
   };
-  const after = (rendered, then) => {
-    if (rendered && typeof rendered.then === "function") rendered.then(then);
-    else then();
-  };
 
   const tabs = el.createDiv({ cls: "slim-object-tabs", attr: { role: "tablist" } });
-  [["summary", "Facts"], ["notes", "My notes"], ["transcript", "Transcript"]]
+  [["summary", "SLIM notes"], ["notes", "My notes"], ["transcript", "Transcript"]]
     .forEach(([value, label]) => {
       const tab = tabs.createEl("button", {
         cls: `slim-object-tab${activeTab === value ? " is-active" : ""}`,
@@ -238,14 +174,9 @@ function renderMeetingTabs(app, el, parts, sourcePath, {
     // ONE thing per tab (2026-08-26). Review used to show the generated summary beside their
     // notes as a reference column; two documents in the tab named for one of them read as
     // clutter, and "My notes" already exists one click away.
-    body.createDiv({ cls: "slim-object-section-label", text: "Facts from this recording" });
+    body.createDiv({ cls: "slim-object-section-label", text: "SLIM's notes" });
     if (editable && summaryPane) summaryPane(body);
-    else {
-      const facts = factQuotes(parts.summary);
-      const target = body.createDiv({ cls: "slim-rendered-markdown" });
-      after(renderMarkdown(target, facts.markdown),
-            () => wireFactQuotes(target, facts.quotes, parts.transcript, onQuote));
-    }
+    else renderMarkdown(body.createDiv({ cls: "slim-rendered-markdown" }), withoutQuoteComments(parts.summary));
   } else if (activeTab === "notes") {
     body.createDiv({ cls: "slim-object-section-label", text: "Your notes" });
     if (editable && notesPane) notesPane(body);
@@ -253,11 +184,7 @@ function renderMeetingTabs(app, el, parts, sourcePath, {
   } else {
     body.createDiv({ cls: "slim-object-section-label", text: "Raw transcript — read only" });
     const target = body.createDiv({ cls: "slim-rendered-markdown slim-transcript" });
-    after(renderMarkdown(target, quote ? markQuote(parts.transcript, quote) : parts.transcript), () => {
-      const hit = quote && typeof target.querySelector === "function"
-        ? target.querySelector("mark.slim-quote-hit") : null;
-      if (hit && typeof hit.scrollIntoView === "function") hit.scrollIntoView({ block: "center" });
-    });
+    renderMarkdown(target, parts.transcript);
   }
   return body;
 }
@@ -272,9 +199,6 @@ function renderPassiveMeetingBlock(app, plugin, el, source, sourcePath) {
   const fence = "`".repeat(Math.max(4, longestFence + 1));
   const parts = splitMeetingNote(`${fence}slim-meeting\n${body}\n${fence}`);
   let activeTab = "summary";
-  let quote = "";
-  // A clicked fact: its words, marked on the Transcript tab until a tab is chosen.
-  const openQuote = (value) => { quote = value; activeTab = "transcript"; draw(); };
 
   const draw = () => {
     el.empty();
@@ -289,15 +213,13 @@ function renderPassiveMeetingBlock(app, plugin, el, source, sourcePath) {
     badge.createSpan({ text: "Saved" });
 
     renderMeetingTabs(app, el, parts, sourcePath, {
-      editable: false, component: plugin, activeTab, quote, onQuote: openQuote,
-      onTab: (value) => { quote = ""; activeTab = value; draw(); },
+      editable: false, component: plugin, activeTab,
+      onTab: (value) => { activeTab = value; draw(); },
     });
   };
   draw();
-  return { openQuote };
 }
 
 module.exports = { STAGING_DIR, RECORDER_ATTACHMENTS, ARCHIVE_DIR, DRAFT_SUFFIX, DRAFT_FOLDER, EMPTY_MEETING_BLOCK, TYPES,
         recordingIdFromStaged, localDay, recordingId, splitMeetingNote, frontmatterScalar, hasMeetingBlock,
-        embedLegacyMeetingBlock, renderMeetingTabs, renderPassiveMeetingBlock, factQuotes, findQuote, markQuote,
-        wireFactQuotes };
+        embedLegacyMeetingBlock, renderMeetingTabs, renderPassiveMeetingBlock, withoutQuoteComments };

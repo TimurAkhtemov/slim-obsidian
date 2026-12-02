@@ -6,7 +6,7 @@ import { obsidianStub } from "../fakes.mjs";
 import { view } from "../recorder-harness.mjs";
 
 const require = createRequire(import.meta.url);
-const { inlineMarkdown, markdownBlockShortcut, markdownFromEditable, stampFactQuotes,
+const { inlineMarkdown, markdownBlockShortcut, markdownFromEditable,
         stampSourceAtoms } = require("../../src/recorder/editable-markdown.js");
 
 test("Notion-style Markdown shortcuts map to live block formatting", () => {
@@ -130,29 +130,10 @@ test("atoms are stamped again once the async render has landed", async () => {
 });
 
 
-test("editing the facts keeps each fact's quote and its checkbox", () => {
-  // The quote is an HTML comment, which the renderer drops from the tree; serializing the tree
-  // on the first keystroke would strip every quote, and a fact without one is never indexed.
-  const md = "### People\n\n- Dana Reyes <!--q this is dana reyes -->\n- Sam Ito *(unconfirmed)* <!--q sam ito will join -->"
-    + "\n\n### I owe\n\n- [ ] Send references <!--q i'll send the references -->\n- typed by the owner";
+test("the list serializer adds nothing to a fact's line", () => {
   const li = (kids, opts) => domEl("li", opts, kids);
   const root = domEl("div", {}, [
-    domEl("h3", {}, [domText("People")]),
-    domEl("ul", {}, [li([domText("Dana Reyes ")]),
-                     li([domText("Sam Ito "), domEl("em", {}, [domText("(unconfirmed)")])])]),
-    domEl("h3", {}, [domText("I owe")]),
-    domEl("ul", {}, [li([domEl("input"), domText("Send references ")], { cls: "task-list-item", attrs: { "data-task": "" } }),
-                     li([domText("typed by the owner")])]),
+    domEl("ul", {}, [li([domText("Dana Reyes ")]), li([domText("typed by the owner")])]),
   ]);
-  stampFactQuotes(root, md);
-  assert.equal(markdownFromEditable(root), md);
-  // The owner rewords a fact: the words change, the quote it rests on stays.
-  root.children[1].children[0].childNodes[0].nodeValue = "Dana R., recruiter";
-  assert.match(markdownFromEditable(root), /^- Dana R\., recruiter <!--q this is dana reyes -->$/m);
-});
-
-test("quotes are not stamped onto a list that does not match the source line for line", () => {
-  const root = domEl("div", {}, [domEl("ul", {}, [domEl("li", {}, [domText("only one")])])]);
-  stampFactQuotes(root, "- a <!--q said a -->\n- b <!--q said b -->");
-  assert.equal(markdownFromEditable(root), "- only one");
+  assert.equal(markdownFromEditable(root), "- Dana Reyes\n- typed by the owner");
 });

@@ -201,7 +201,7 @@ test("retry summary re-runs the summarizer with their instructions", async () =>
   const input = findClass(root, "slim-retry-instructions");
   assert.ok(input, "the steer is a field beside the button, not a hidden setting");
   input.events.input({ target: { value: "organise by concept" } });
-  await findButton(root, "Retry facts").events.click();
+  await findButton(root, "Retry notes").events.click();
 
   assert.equal(body.note, "Notes/x.md");
   assert.equal(body.instructions, "organise by concept");
@@ -220,7 +220,7 @@ test("a failed retry keeps the summary that is already there", async () => {
   const root = fakeContentEl();
   v.contentEl = root;
   v.render();
-  await findButton(root, "Retry facts").events.click();
+  await findButton(root, "Retry notes").events.click();
 
   assert.equal(v.result.summary, "the bland one");
   assert.ok(notices.some((n) => /ctx_saturated/.test(n)), "the failure is said out loud");
@@ -246,7 +246,7 @@ test("the retry status says what the model is doing, and for how long", async ()
   const root = fakeContentEl();
   v.contentEl = root;
   v.render();
-  await findButton(root, "Retry facts").events.click();
+  await findButton(root, "Retry notes").events.click();
 
   assert.match(seen[0], /Reasoning about the summary/);
   assert.match(seen[0], /\d+s/, "the elapsed seconds move while they wait");
@@ -741,7 +741,7 @@ test("a retry updates its status without rebuilding the card under the caret", a
   v.contentEl = root;
   v.render();
   renders = 0;
-  await findButton(root, "Retry facts").events.click();
+  await findButton(root, "Retry notes").events.click();
 
   assert.ok(renders <= 3, `20 progress ticks caused ${renders} rebuilds`);
 });
@@ -781,7 +781,7 @@ test("a retry that finishes after they moved on writes nothing into the new note
   const root = fakeContentEl();
   v.contentEl = root;
   v.render();
-  await findButton(root, "Retry facts").events.click();
+  await findButton(root, "Retry notes").events.click();
 
   assert.equal(v.result.summary, "b's summary", "B keeps its own summary");
 });

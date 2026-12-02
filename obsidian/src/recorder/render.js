@@ -33,7 +33,7 @@ module.exports = {
     input.setAttr("placeholder", "organise by concept, keep the formulas…");
     input.addEventListener("input", (e) => { this.retryInstructions = e.target.value; });
 
-    const button = row.createEl("button", { text: "Retry facts" });
+    const button = row.createEl("button", { text: "Retry notes" });
     button.disabled = !!this.retrying;
     button.addEventListener("click", () => this.retrySummary());
     // Always present, even empty: the progress ticks update it in place rather than
